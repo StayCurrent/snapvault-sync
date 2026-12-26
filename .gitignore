@@ -1,0 +1,9 @@
+node_modules/
+release/
+*.log
+.DS_Store
+阿里云OSS配置.txt
+*.local
+.env
+.env.*
+data.json

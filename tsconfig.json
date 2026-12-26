@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "typeRoots": ["../snapvault-backup/node_modules/@types"],
+    "paths": { "obsidian": ["../snapvault-backup/node_modules/obsidian"] }
+  },
+  "include": ["src/**/*.ts"]
+}

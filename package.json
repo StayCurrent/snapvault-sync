@@ -1,0 +1,25 @@
+{
+  "name": "snapvault-sync",
+  "version": "1.0.5",
+  "private": true,
+  "description": "SnapVault Sync 1.0 — end-to-end encrypted multi-device sync and recovery for Obsidian.",
+  "license": "MIT",
+  "author": "StayCurrent",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && node ../snapvault-backup/node_modules/esbuild/bin/esbuild src/main.ts --bundle --external:obsidian --external:./desktop.js --platform=browser --format=cjs --target=es2022 --minify --outfile=main.js && node ../snapvault-backup/node_modules/esbuild/bin/esbuild src/desktop-main.ts --bundle --external:obsidian --platform=node --format=cjs --target=es2022 --minify --outfile=desktop.js"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.0.1",
+    "@noble/curves": "^2.0.1",
+    "@noble/hashes": "^2.0.1",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "esbuild": "0.28.2",
+    "obsidian": "1.16.0",
+    "typescript": "^5.9.3"
+  }
+}

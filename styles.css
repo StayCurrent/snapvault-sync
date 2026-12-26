@@ -1,0 +1,440 @@
+/* SnapVault Sync 品牌色：琥珀黄，与 Backup 的青绿色区分。仅作用于 Sync 自己的界面。 */
+.snapvault-sync-view {
+  --sv-amber: #d97706;
+  --sv-amber-light: #fbbf24;
+  --sv-amber-deep: #92400e;
+  --sv-amber-soft: #fff7d6;
+  color: var(--text-normal);
+}
+
+.snapvault-sync-view .sv-primary {
+  background: var(--sv-amber);
+  color: #ffffff;
+  border-color: var(--sv-amber-deep);
+}
+
+.snapvault-sync-view .sv-danger {
+  color: #b91c1c;
+  border-color: #dc2626;
+}
+
+@media (max-width: 600px) {
+  .snapvault-sync-view button {
+    min-height: 44px;
+  }
+}
+
+/* 同步码弹窗：二维码需要固定浅底以保证手机相机可识别，不随暗色主题反色。 */
+.snapvault-sync-code-value { display: block; margin: 14px 0; padding: 12px; border-radius: 10px; font-family: var(--font-monospace); font-size: 1.1em; letter-spacing: 0.08em; text-align: center; background: var(--background-secondary); user-select: all; }
+.sv-sync-code-qr { display: flex; justify-content: center; margin: 16px 0; }
+.sv-sync-code-qr svg { width: 220px; height: 220px; padding: 10px; border-radius: 14px; background: #ffffff; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12); }
+
+/* 主界面黄色状态卡：沿用 Backup 的卡片层级，配琥珀品牌渐变和清晰的主次信息。 */
+.snapvault-sync-hero { display: grid; grid-template-columns: auto 1fr; gap: 14px 16px; align-items: center; margin: 14px 0 20px; padding: 20px; border-radius: 18px; border: 1px solid rgba(217, 119, 6, 0.42); background: linear-gradient(135deg, rgba(251, 191, 36, 0.22), rgba(217, 119, 6, 0.08)); box-shadow: 0 6px 22px rgba(146, 64, 14, 0.08); }
+.snapvault-sync-hero-icon { width: 54px; height: 54px; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 700; color: #7c2d12; border-radius: 16px; background: linear-gradient(145deg, #fbbf24, #d97706); box-shadow: inset 0 0 0 2px rgba(255, 247, 214, 0.45); }
+.snapvault-sync-hero-status { font-size: 1.25em; font-weight: 700; color: var(--text-normal); }
+.snapvault-sync-hero-hint { margin-top: 3px; color: var(--text-muted); line-height: 1.45; }
+.snapvault-sync-hero-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--text-muted); font-size: var(--font-ui-small); }
+.snapvault-sync-hero-tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.snapvault-sync-chip { display: inline-flex; padding: 3px 10px; border-radius: 999px; font-size: var(--font-ui-smaller); font-weight: 600; color: #92400e; background: rgba(251, 191, 36, 0.2); border: 1px solid rgba(217, 119, 6, 0.28); }
+.snapvault-sync-chip.is-encrypted { color: #166534; background: rgba(22, 163, 74, 0.1); border-color: rgba(22, 163, 74, 0.25); }
+@media (max-width: 600px) { .snapvault-sync-hero { padding: 16px; border-radius: 15px; } .snapvault-sync-hero-icon { width: 46px; height: 46px; font-size: 26px; } }
+
+/* 同步完成结果弹窗：成功状态、数量摘要与明确按钮。 */
+.snapvault-sync-result-modal .modal-title { text-align: center; }
+.snapvault-sync-result-badge { width: 58px; height: 58px; margin: 8px auto 14px; display: flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 32px; font-weight: 700; color: #ffffff; background: linear-gradient(145deg, #fbbf24, #d97706); box-shadow: 0 4px 16px rgba(217, 119, 6, 0.28); }
+.snapvault-sync-result-subtitle { text-align: center; color: var(--text-muted); }
+.snapvault-sync-result-summary { margin: 16px 0; padding: 12px 14px; text-align: center; border-radius: 12px; background: rgba(251, 191, 36, 0.12); border: 1px solid rgba(217, 119, 6, 0.28); }
+.snapvault-sync-result-modal .setting-item { justify-content: center; gap: 10px; }
+
+/* 设备列表默认折叠，点击后才展示独立卡片区域。 */
+.snapvault-sync-devices { margin: 12px 0; }
+.snapvault-sync-devices-toggle { width: 100%; text-align: left; border-radius: 10px; padding: 10px 14px; background: var(--background-secondary); }
+.snapvault-sync-devices-panel { margin-top: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--background-modifier-border); background: var(--background-secondary); }
+.snapvault-sync-device { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--background-modifier-border); margin: 8px 0; background: var(--background-primary); }
+.snapvault-sync-device.is-current { border-color: var(--sv-amber); box-shadow: inset 3px 0 0 var(--sv-amber); }
+.snapvault-sync-device-name { font-weight: 600; }
+.snapvault-sync-device-meta, .snapvault-sync-device-times, .snapvault-sync-muted { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.snapvault-sync-device-add { width: 100%; margin: 6px 0 10px; min-height: 38px; font-weight: 600; color: #7c2d12; border: 1px solid rgba(217, 119, 6, 0.55); background: rgba(251, 191, 36, 0.16); border-radius: 10px; }
+.snapvault-sync-device-add:hover { background: rgba(251, 191, 36, 0.3); }
+.snapvault-sync-device-remove { margin-top: 8px; min-height: 32px; color: #b91c1c; border-color: rgba(220, 38, 38, 0.45); background: rgba(220, 38, 38, 0.06); }
+
+/* 设备列表常驻、紧凑：四列一行，移动端自动压缩为两行。 */
+.snapvault-sync-devices.is-compact { margin: 12px 0; padding: 12px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-secondary); }
+.snapvault-sync-devices-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.snapvault-sync-devices-head .snapvault-sync-device-add { width: auto; margin: 0; min-height: 32px; padding: 4px 12px; }
+.snapvault-sync-device.is-compact { display: grid; grid-template-columns: minmax(140px, 1.4fr) minmax(150px, 1fr) minmax(150px, 1fr) auto; gap: 8px; align-items: center; padding: 6px 8px; margin: 4px 0; border: 0; border-top: 1px solid var(--background-modifier-border); border-radius: 7px; box-shadow: none; }
+.snapvault-sync-device.is-compact.is-current { background: rgba(251, 191, 36, 0.1); box-shadow: inset 3px 0 0 var(--sv-amber); }
+.snapvault-sync-device.is-compact .snapvault-sync-device-name { font-size: var(--font-ui-small); }
+.snapvault-sync-device.is-compact .snapvault-sync-device-joined, .snapvault-sync-device.is-compact .snapvault-sync-device-seen { color: var(--text-muted); font-size: var(--font-ui-smaller); white-space: nowrap; }
+.snapvault-sync-device.is-compact .snapvault-sync-device-remove { margin: 0; min-height: 28px; padding: 2px 9px; font-size: var(--font-ui-smaller); }
+@media (max-width: 600px) { .snapvault-sync-device.is-compact { grid-template-columns: 1fr auto; gap: 2px 8px; } .snapvault-sync-device.is-compact .snapvault-sync-device-action { grid-column: 2; grid-row: 1 / span 2; } }
+
+/* 顶部主操作栏：语言在左，立即同步在右。 */
+.snapvault-sync-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px 20px; flex-wrap: wrap; margin: 8px 0 16px; padding: 14px 16px; border-radius: 16px; background: linear-gradient(110deg, var(--background-secondary), rgba(251, 191, 36, 0.08)); border: 1px solid var(--background-modifier-border); }
+.snapvault-sync-toolbar-left { display: flex; align-items: center; flex: 1 1 210px; min-width: 0; flex-wrap: wrap; gap: 7px 10px; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.4; }
+.snapvault-sync-language { width: auto; max-width: 100%; min-width: 125px; height: 34px; padding-inline: 10px 28px; white-space: normal; }
+.snapvault-sync-action { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; }
+.snapvault-sync-primary-hint { max-width: 172px; color: #92400e; font-size: var(--font-ui-smaller); font-weight: 550; line-height: 1.45; text-align: right; }
+.snapvault-sync-primary { width: auto; height: auto; min-width: 112px; min-height: 48px; padding: 9px 20px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 14px; font-weight: 750; font-size: var(--font-ui-medium); color: #ffffff; background: linear-gradient(145deg, #f59e0b, #b45309); box-shadow: 0 6px 16px rgba(180, 83, 9, 0.28); white-space: nowrap; line-height: 1.2; }
+.snapvault-sync-primary:hover { background: linear-gradient(145deg, #fbbf24, #d97706); color: #ffffff; transform: translateY(-1px); }
+.snapvault-sync-version { margin: -8px 0 10px; color: #92400e; font-size: var(--font-ui-smaller); font-weight: 600; letter-spacing: 0.02em; }
+.snapvault-sync-product-intro { margin: 2px 0 14px; padding: 10px 13px; border-left: 3px solid var(--sv-amber); border-radius: 0 10px 10px 0; background: rgba(251, 191, 36, 0.08); color: var(--text-muted); line-height: 1.6; }
+.snapvault-sync-cache-desc { padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(217, 119, 6, 0.3); background: rgba(251, 191, 36, 0.09); line-height: 1.6; }
+.snapvault-sync-cache-status { min-height: 34px; padding: 8px 2px; }
+.snapvault-sync-cache-done { padding: 10px 12px; border-radius: 10px; color: #166534; background: rgba(22, 163, 74, 0.1); border: 1px solid rgba(22, 163, 74, 0.25); font-weight: 600; }
+
+/* 移动／桌面 OSS 冲突中心：与主界面一致的琥珀卡片、风险按钮和可滚动文本面板。 */
+.sv-conflict-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.sv-conflict-empty { padding: 20px; text-align: center; color: var(--text-muted); border: 1px dashed rgba(217, 119, 6, 0.45); border-radius: 12px; background: rgba(251, 191, 36, 0.06); }
+.sv-conflict-card { margin: 10px 0; padding: 12px 14px; border: 1px solid rgba(217, 119, 6, 0.3); border-left: 3px solid var(--sv-amber); border-radius: 12px; background: rgba(251, 191, 36, 0.06); }
+.sv-conflict-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sv-conflict-head strong { overflow-wrap: anywhere; }
+.sv-conflict-badge { padding: 2px 8px; border-radius: 999px; color: #92400e; background: rgba(251, 191, 36, 0.2); font-size: var(--font-ui-smaller); }
+.sv-conflict-path { margin: 5px 0; color: var(--text-muted); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
+.sv-conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.sv-merge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 10px 0; }
+.sv-merge-panel:last-child { grid-column: 1 / -1; }
+.sv-merge-panel { display: flex; flex-direction: column; gap: 5px; }
+.sv-merge-panel label { font-weight: 600; color: #92400e; font-size: var(--font-ui-small); }
+.sv-merge-text { width: 100%; min-height: 150px; resize: vertical; font-family: var(--font-monospace); font-size: var(--font-ui-small); line-height: 1.5; border-radius: 10px; }
+@media (max-width: 600px) { .sv-merge-grid { grid-template-columns: 1fr; } .sv-merge-panel:last-child { grid-column: auto; } .sv-merge-text { min-height: 115px; } }
+
+/* 设备两行层级：第一行强调名称与最后同步，第二行放加入时间和下线操作。 */
+.snapvault-sync-device.is-compact { display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 9px 11px; }
+.snapvault-sync-device-top, .snapvault-sync-device-bottom { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.snapvault-sync-device-top .snapvault-sync-device-name { font-size: var(--font-ui-medium); font-weight: 750; color: var(--text-normal); }
+.snapvault-sync-device-top .snapvault-sync-device-seen { color: #92400e; font-size: var(--font-ui-small); font-weight: 600; white-space: nowrap; }
+.snapvault-sync-device-bottom .snapvault-sync-device-joined { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.snapvault-sync-device-bottom .snapvault-sync-device-action { margin-left: auto; min-width: 52px; min-height: 26px; }
+.snapvault-sync-device-bottom .snapvault-sync-device-remove { margin: 0; min-height: 27px; padding: 2px 10px; font-size: var(--font-ui-smaller); }
+@media (max-width: 600px) { .snapvault-sync-device-top, .snapvault-sync-device-bottom { flex-wrap: nowrap; } .snapvault-sync-device-top .snapvault-sync-device-seen { font-size: var(--font-ui-smaller); } .snapvault-sync-device.is-compact { grid-template-columns: none; } }
+
+/* 其余 Sync 界面统一琥珀层级、弹窗边缘、表单与按钮触感。范围仅限插件自己的 view。 */
+.snapvault-sync-view h2 { color: var(--text-normal); letter-spacing: -0.01em; }
+.snapvault-sync-view h3 { color: var(--sv-amber-deep); }
+.snapvault-sync-view .setting-item-name { font-weight: 600; }
+.snapvault-sync-view .setting-item-description { line-height: 1.5; }
+.snapvault-sync-view input[type="text"], .snapvault-sync-view textarea, .snapvault-sync-view select { border-radius: 9px; border-color: rgba(217, 119, 6, 0.28); }
+.snapvault-sync-view input[type="text"]:focus, .snapvault-sync-view textarea:focus, .snapvault-sync-view select:focus { border-color: var(--sv-amber); box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.18); }
+.snapvault-sync-view button:not(.snapvault-sync-primary) { border-radius: 9px; transition: background 120ms ease, border-color 120ms ease; }
+.snapvault-sync-view button:not(.snapvault-sync-primary):not(.snapvault-sync-device-remove):hover { border-color: rgba(217, 119, 6, 0.5); }
+.modal-content.snapvault-sync-view { border-top: 3px solid var(--sv-amber); background: var(--background-primary); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.24); }
+.snapvault-sync-view .modal-title { color: var(--text-normal); font-weight: 750; }
+.snapvault-sync-view .modal-close-button:hover { color: var(--sv-amber-deep); }
+.snapvault-sync-view .snapvault-sync-muted { line-height: 1.5; }
+.snapvault-sync-view .snapvault-sync-code-value { color: #78350f; background: linear-gradient(135deg, rgba(251, 191, 36, 0.24), rgba(217, 119, 6, 0.1)); border: 1px solid rgba(217, 119, 6, 0.35); }
+.snapvault-sync-view .sv-conflict-actions .mod-cta { color: #ffffff; background: linear-gradient(135deg, #d97706, #b45309); border-color: transparent; }
+
+/* 统一右上角通知：琥珀左线、圆角、阴影，进度通知里的取消按钮同样清晰。 */
+.notice.snapvault-sync-notice { border: 1px solid rgba(217, 119, 6, 0.34); border-left: 4px solid var(--sv-amber, #d97706); border-radius: 12px; background: var(--background-primary); color: var(--text-normal); box-shadow: 0 8px 26px rgba(146, 64, 14, 0.2); }
+.notice.snapvault-sync-notice .notice-message { line-height: 1.5; }
+.notice.snapvault-sync-notice button { margin-top: 7px; border-radius: 8px; color: #92400e; border: 1px solid rgba(217, 119, 6, 0.45); background: rgba(251, 191, 36, 0.16); }
+
+/* 0.1.11 信息归并：目标位置并入已连接状态卡，按钮说明收进同一琥珀按钮框。 */
+.snapvault-sync-hero-target { flex-basis: 100%; overflow-wrap: anywhere; line-height: 1.45; }
+.snapvault-sync-primary { flex-direction: column; gap: 2px; min-width: 118px; min-height: 54px; padding: 8px 16px; }
+.snapvault-sync-primary .snapvault-sync-primary-title { line-height: 1.2; }
+.snapvault-sync-primary .snapvault-sync-primary-hint { max-width: 156px; color: #ffffff; text-align: center; font-size: 10px; font-weight: 500; line-height: 1.25; opacity: 0.92; white-space: normal; }
+.snapvault-sync-action { min-width: 0; }
+@media (max-width: 600px) { .snapvault-sync-primary { min-width: 108px; min-height: 50px; padding: 7px 13px; } .snapvault-sync-primary .snapvault-sync-primary-hint { max-width: 140px; } }
+
+/* 0.1.12：按钮只留操作名，说明回到按钮外；策略指南与历史面板同用琥珀卡片体系。 */
+.snapvault-sync-primary { flex-direction: row; min-width: 112px; min-height: 44px; padding: 8px 18px; }
+.snapvault-sync-action .snapvault-sync-primary-hint { max-width: 190px; color: #92400e; text-align: right; font-size: var(--font-ui-smaller); font-weight: 550; line-height: 1.45; opacity: 1; }
+.snapvault-sync-strategy-guide { margin: 14px 0 20px; }
+.snapvault-sync-strategy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
+.snapvault-sync-strategy-card { padding: 13px 14px; border-radius: 13px; border: 1px solid rgba(217, 119, 6, 0.3); background: rgba(251, 191, 36, 0.07); }
+.snapvault-sync-strategy-card.is-bidirectional { border-color: rgba(217, 119, 6, 0.55); background: linear-gradient(145deg, rgba(251, 191, 36, 0.17), rgba(217, 119, 6, 0.05)); }
+.snapvault-sync-strategy-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; color: #92400e; }
+.snapvault-sync-strategy-badge { padding: 1px 7px; border-radius: 999px; font-size: 10px; background: rgba(217, 119, 6, 0.13); }
+.snapvault-sync-strategy-short { margin: 0 0 8px; line-height: 1.55; }
+.snapvault-sync-strategy-details summary { cursor: pointer; color: #92400e; font-size: var(--font-ui-small); font-weight: 600; }
+.snapvault-sync-strategy-details p { margin: 7px 0 0; color: var(--text-muted); line-height: 1.6; font-size: var(--font-ui-small); }
+.snapvault-sync-history-desc { padding: 10px 12px; border-left: 3px solid var(--sv-amber); background: rgba(251, 191, 36, 0.08); border-radius: 0 9px 9px 0; line-height: 1.55; }
+.snapvault-sync-history-empty { padding: 18px; text-align: center; color: var(--text-muted); border: 1px dashed rgba(217, 119, 6, 0.4); border-radius: 11px; }
+.snapvault-sync-history-list { max-height: 55vh; overflow-y: auto; margin: 10px 0; }
+.snapvault-sync-history-row { margin: 7px 0; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--background-modifier-border); border-left: 3px solid #16a34a; background: var(--background-secondary); }
+.snapvault-sync-history-row.is-failed { border-left-color: #dc2626; }
+.snapvault-sync-history-row.is-cancelled { border-left-color: var(--sv-amber); }
+.snapvault-sync-history-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.snapvault-sync-history-status { color: #166534; font-size: var(--font-ui-smaller); font-weight: 700; }
+.is-failed .snapvault-sync-history-status { color: #b91c1c; }
+.is-cancelled .snapvault-sync-history-status { color: #92400e; }
+.snapvault-sync-history-meta, .snapvault-sync-history-counts { margin-top: 3px; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.5; }
+.snapvault-sync-history-error { margin-top: 4px; color: #b91c1c; font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
+@media (max-width: 760px) { .snapvault-sync-strategy-grid { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .snapvault-sync-action { align-items: center; } .snapvault-sync-action .snapvault-sync-primary-hint { flex: 1; max-width: none; text-align: left; } }
+
+/* 0.1.13：四区域结构、当前策略跟随选择显示在状态卡、横向策略简表、两行大字方形主按钮。 */
+.snapvault-sync-zone { margin: 0 0 18px; }
+.snapvault-sync-intro { padding-bottom: 2px; }
+.snapvault-sync-zone-title { margin: 0 0 7px; padding: 0 0 5px; border-bottom: 1px solid rgba(217, 119, 6, 0.22); color: #92400e !important; font-size: var(--font-ui-small); font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; }
+.snapvault-sync-status .snapvault-sync-hero { margin-top: 0; }
+.snapvault-sync-action-zone .snapvault-sync-toolbar { margin: 0; }
+.snapvault-sync-config { padding-top: 2px; }
+.snapvault-sync-hero-strategy { grid-column: 1 / -1; padding: 10px 12px; border-radius: 11px; border: 1px solid rgba(217, 119, 6, 0.26); background: rgba(255, 255, 255, 0.16); }
+.snapvault-sync-hero-strategy-label { display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 999px; color: #92400e; background: rgba(251, 191, 36, 0.26); font-size: var(--font-ui-smaller); font-weight: 650; }
+.snapvault-sync-hero-strategy-title { font-weight: 750; color: var(--text-normal); }
+.snapvault-sync-hero-strategy-desc { margin-top: 5px; font-weight: 550; line-height: 1.55; }
+.snapvault-sync-hero-strategy-detail { margin-top: 4px; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.55; }
+.snapvault-sync-strategy-grid { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.snapvault-sync-strategy-card { flex: 1 1 190px; min-width: 0; padding: 10px 12px; border-radius: 11px; }
+.snapvault-sync-strategy-title { margin-bottom: 4px; }
+.snapvault-sync-strategy-short { margin: 0; line-height: 1.5; font-size: var(--font-ui-small); }
+.snapvault-sync-primary { width: 88px; height: 88px; min-width: 88px; min-height: 88px; padding: 9px; flex-direction: row; white-space: pre-line; text-align: center; font-size: var(--font-ui-medium); line-height: 1.25; border-radius: 18px; }
+@media (max-width: 600px) { .snapvault-sync-primary { width: 80px; height: 80px; min-width: 80px; min-height: 80px; padding: 7px; } .snapvault-sync-zone { margin-bottom: 14px; } }
+
+/* 0.1.14：同步策略整体归入操作区域；状态卡只保留连接、位置、设备与同步时间。 */
+.snapvault-sync-action-strategy { margin: 10px 0 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(217, 119, 6, 0.3); border-left: 3px solid var(--sv-amber); background: rgba(251, 191, 36, 0.07); }
+.snapvault-sync-action-strategy .snapvault-sync-hero-strategy-desc { margin-top: 6px; font-weight: 600; line-height: 1.55; }
+.snapvault-sync-action-strategy .snapvault-sync-hero-strategy-detail { margin-top: 4px; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.6; }
+.snapvault-sync-action-zone .snapvault-sync-strategy-guide { margin: 8px 0 0; }
+.snapvault-sync-action-zone .snapvault-sync-strategy-guide h3 { display: none; }
+.snapvault-sync-status .snapvault-sync-hero { margin-bottom: 0; }
+
+/* 已加入设备区域的主操作：醒目的添加同步设备按钮。 */
+.snapvault-sync-devices-head .snapvault-sync-device-add { color: #ffffff; background: linear-gradient(135deg, #d97706, #b45309); border-color: transparent; box-shadow: 0 3px 9px rgba(180, 83, 9, 0.22); font-weight: 700; }
+.snapvault-sync-devices-head .snapvault-sync-device-add:hover { color: #ffffff; background: linear-gradient(135deg, #f59e0b, #d97706); }
+
+/* 0.1.18：四区域彩色块头与中性内容面。介绍区不设区标题；状态用青绿、操作用琥珀、配置用灰蓝。 */
+.snapvault-sync-view .snapvault-sync-zone { padding: 13px 15px; margin-bottom: 14px; border: 1px solid var(--background-modifier-border); border-radius: 15px; background: var(--background-secondary); box-shadow: none; }
+.snapvault-sync-view .snapvault-sync-intro { padding: 2px 2px 8px; border: 0; border-radius: 0; background: transparent; }
+.snapvault-sync-view .snapvault-sync-zone-title { display: flex; align-items: center; gap: 7px; margin: 0 0 10px; padding: 0 0 7px; border-bottom: 1px solid var(--background-modifier-border); font-size: var(--font-ui-small); font-weight: 750; letter-spacing: 0.03em; }
+.snapvault-sync-view .snapvault-sync-zone-title::before { content: ""; width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 14%, transparent); }
+.snapvault-sync-view .snapvault-sync-status .snapvault-sync-zone-title { color: #0f766e !important; }
+.snapvault-sync-view .snapvault-sync-action-zone .snapvault-sync-zone-title { color: #b45309 !important; }
+.snapvault-sync-view .snapvault-sync-config .snapvault-sync-zone-title { color: #475569 !important; }
+.snapvault-sync-view .snapvault-sync-status .snapvault-sync-hero { margin: 0; border-color: var(--background-modifier-border); border-left: 3px solid #10b981; background: var(--background-primary); box-shadow: none; }
+.snapvault-sync-view .snapvault-sync-status .snapvault-sync-hero-icon { color: #064e3b; background: linear-gradient(145deg, #6ee7b7, #10b981); box-shadow: none; }
+.snapvault-sync-view .snapvault-sync-action-zone .snapvault-sync-toolbar { background: var(--background-primary); border-color: var(--background-modifier-border); }
+.snapvault-sync-view .snapvault-sync-action-strategy { background: var(--background-primary); border-color: var(--background-modifier-border); border-left-color: #f59e0b; }
+.snapvault-sync-view .snapvault-sync-strategy-card, .snapvault-sync-view .snapvault-sync-strategy-card.is-bidirectional { border-color: var(--background-modifier-border); background: var(--background-primary); }
+.snapvault-sync-view .snapvault-sync-strategy-title { color: var(--text-normal); }
+.snapvault-sync-view .snapvault-sync-strategy-badge, .snapvault-sync-view .snapvault-sync-hero-strategy-label { color: #92400e; background: rgba(217, 119, 6, 0.1); }
+.snapvault-sync-view .snapvault-sync-config .setting-item { border-top-color: var(--background-modifier-border); }
+.snapvault-sync-view .snapvault-sync-product-intro { border-left: 3px solid #d97706; background: transparent; color: var(--text-muted); padding: 6px 12px; }
+.theme-dark .snapvault-sync-view .snapvault-sync-status .snapvault-sync-zone-title { color: #5eead4 !important; }
+.theme-dark .snapvault-sync-view .snapvault-sync-action-zone .snapvault-sync-zone-title { color: #fbbf24 !important; }
+.theme-dark .snapvault-sync-view .snapvault-sync-config .snapvault-sync-zone-title { color: #cbd5e1 !important; }
+@media (max-width: 600px) { .snapvault-sync-view .snapvault-sync-zone { padding: 11px 12px; margin-bottom: 12px; } }
+@media (max-width: 600px) { .snapvault-sync-toolbar { padding: 11px 12px; gap: 10px; } .snapvault-sync-primary { min-width: 104px; min-height: 44px; padding: 8px 15px; } .snapvault-sync-toolbar-left { flex-basis: 100%; } .snapvault-sync-action { width: 100%; justify-content: flex-end; } .snapvault-sync-primary-hint { max-width: none; text-align: left; } }
+
+/* 同步预检独立弹窗：摘要卡片、风险区域和操作区层次更清晰。 */
+.modal-content.snapvault-sync-view { border-radius: 16px; }
+.snapvault-sync-view .sv-danger { background: rgba(220, 38, 38, 0.08); border: 1px solid rgba(220, 38, 38, 0.35); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.snapvault-sync-view .sv-danger h3 { margin: 0 0 6px; color: #b91c1c; font-size: var(--font-ui-medium); }
+.snapvault-sync-view .sv-danger div { margin: 3px 0; }
+.snapvault-sync-view > p { line-height: 1.55; }
+.snapvault-sync-view .setting-item { border-top-color: var(--background-modifier-border); }
+@media (max-width: 600px) {
+  .modal-content.snapvault-sync-view { width: min(96vw, 620px); max-height: 90vh; overflow-y: auto; }
+  .snapvault-sync-view .setting-item { padding: 10px 0; }
+  .snapvault-sync-view .setting-item-control { flex-wrap: wrap; gap: 8px; }
+}
+
+/* ================= 0.1.19 confirmed v4 visual implementation ================= */
+.snapvault-sync-view .snapvault-sync-intro { position: relative; }
+.snapvault-sync-brand-row { display: flex; align-items: flex-start; gap: 15px; padding-right: 245px; }
+.snapvault-sync-brand-mark { flex: 0 0 46px; width: 46px; height: 46px; display: flex; align-items: center; justify-content: center; border-radius: 14px; color: #fff; background: linear-gradient(145deg, #e79518, #d97706); font-size: 29px; line-height: 1; box-shadow: 0 4px 12px rgba(180,83,9,.18); }
+.snapvault-sync-brand-copy { flex: 1; min-width: 0; }
+.snapvault-sync-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 11px; }
+.snapvault-sync-view .snapvault-sync-title-line h2 { margin: 0; font-size: 31px; line-height: 1.1; letter-spacing: -.01em; }
+.snapvault-sync-view .snapvault-sync-title-line .snapvault-sync-version { margin: 0; padding: 4px 11px; border-radius: 999px; background: rgba(251,191,36,.17); color: #92400e; font-size: 11px; font-weight: 700; }
+.snapvault-sync-view .snapvault-sync-brand-copy .snapvault-sync-product-intro { margin: 5px 0 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.5; }
+.snapvault-sync-language-picker { position: absolute; right: 6px; top: 1px; display: inline-flex; align-items: center; gap: 7px; padding: 5px 8px 5px 13px; border-radius: 999px; border: 1px solid var(--background-modifier-border); background: var(--background-primary); color: var(--text-muted); white-space: nowrap; }
+.snapvault-sync-language-label { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.snapvault-sync-language-picker .snapvault-sync-language { width: auto; min-width: 125px; max-width: 155px; height: 31px; padding: 2px 26px 2px 10px; border-radius: 17px; border-color: var(--background-modifier-border); background-color: var(--background-secondary); color: var(--text-normal); font-size: var(--font-ui-small); }
+.snapvault-sync-view .snapvault-sync-zone { padding: 15px 17px 17px; border-radius: 20px; background: var(--background-secondary); box-shadow: 0 4px 15px rgba(80,60,25,.045); }
+.theme-dark .snapvault-sync-view .snapvault-sync-zone { box-shadow: 0 4px 15px rgba(0,0,0,.12); }
+.snapvault-sync-view .snapvault-sync-zone-title { margin-bottom: 11px; padding-bottom: 3px; border-bottom: 0; }
+.snapvault-sync-view .snapvault-sync-intro { padding: 1px 2px 9px; box-shadow: none; }
+.snapvault-sync-view .snapvault-sync-status .snapvault-sync-hero { padding: 15px 17px; border-left-width: 3px; border-radius: 15px; }
+.snapvault-sync-view .snapvault-sync-status .snapvault-sync-hero-icon { width: 45px; height: 45px; border-radius: 50%; font-size: 25px; }
+.snapvault-sync-view .snapvault-sync-status .snapvault-sync-hero-status { font-size: 1.35em; }
+.snapvault-sync-view .snapvault-sync-hero-meta { gap: 4px 18px; }
+.snapvault-sync-view .snapvault-sync-hero { position: relative; }
+.snapvault-sync-view .snapvault-sync-hero-tags { position: absolute; top: 15px; right: 17px; display: flex; gap: 6px; }
+.snapvault-sync-view .snapvault-sync-hero-tags .snapvault-sync-chip:not(.is-encrypted) { display: none; }
+
+/* One operation surface: strategy block on the left, primary action column on the right. */
+.snapvault-sync-operation-panel { display: flex; align-items: stretch; gap: 17px; padding: 17px 17px 15px; border-radius: 15px; background: color-mix(in srgb, var(--background-primary) 64%, var(--background-secondary)); box-shadow: inset 0 0 0 1px var(--background-modifier-border); }
+.snapvault-sync-operation-strategy { flex: 1 1 auto; min-width: 0; }
+.snapvault-sync-strategy-row { display: flex; align-items: center; gap: 13px; }
+.snapvault-sync-strategy-label { flex: 0 0 auto; font-weight: 700; font-size: var(--font-ui-medium); color: var(--text-normal); }
+.snapvault-sync-strategy-row .snapvault-sync-strategy-select { width: auto; min-width: 224px; max-width: 100%; height: 39px; padding: 3px 29px 3px 13px; border-radius: 11px; border: 1px solid rgba(217,119,6,.35); background-color: var(--background-primary); color: #92400e; font-weight: 650; }
+.snapvault-sync-strategy-list { list-style: none; margin: 11px 0 0; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.snapvault-sync-strategy-list li { position: relative; max-width: 100%; padding: 4px 9px 4px 25px; border-radius: 8px; color: var(--text-muted); font-size: var(--font-ui-small); font-weight: 400; line-height: 1.45; box-sizing: border-box; }
+.snapvault-sync-strategy-list li::before { content: ""; position: absolute; left: 10px; top: 10px; width: 4px; height: 4px; border-radius: 50%; background: var(--text-faint); }
+.snapvault-sync-strategy-list li strong { font-weight: inherit; color: inherit; }
+.snapvault-sync-strategy-list li.is-selected { padding-left: 25px; color: #92400e; background: rgba(251,191,36,.16); font-weight: 700; }
+.snapvault-sync-strategy-list li.is-selected::before { left: 10px; top: 10px; width: 5px; height: 5px; background: #d97706; }
+.snapvault-sync-operation-action { flex: 0 0 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding-left: 17px; margin-left: 1px; border-left: 1px solid var(--background-modifier-border); }
+.snapvault-sync-view .snapvault-sync-operation-action .snapvault-sync-primary { width: 84px; height: 84px; min-width: 84px; min-height: 84px; padding: 8px 6px; flex-direction: row; border-radius: 19px; white-space: pre-line; text-align: center; font-size: var(--font-ui-medium); line-height: 1.22; box-shadow: 0 5px 13px rgba(180,83,9,.20); }
+.snapvault-sync-operation-action .snapvault-sync-primary-hint { display: flex; flex-direction: column; align-items: center; gap: 0; max-width: none; color: #8a6a3d; font-size: 11px; font-weight: 450; line-height: 1.4; text-align: center; opacity: 1; }
+.theme-dark .snapvault-sync-operation-action .snapvault-sync-primary-hint { color: #d4b68f; }
+
+/* Quiet configuration rows: only the device add action and switch carry strong amber. */
+.snapvault-sync-config > .setting-item { padding: 10px 0; border-top: 0; border-bottom: 1px solid color-mix(in srgb, var(--background-modifier-border) 62%, transparent); }
+.snapvault-sync-config > .setting-item:first-of-type { border-top: 1px solid var(--background-modifier-border); }
+.snapvault-sync-config > .setting-item button:not(.mod-cta) { border: 1px solid var(--background-modifier-border); background: var(--background-primary); color: var(--text-muted); font-size: var(--font-ui-small); border-radius: 8px; box-shadow: none; padding: 4px 11px; min-height: 29px; }
+.snapvault-sync-config > .setting-item button:not(.mod-cta)::after { content: "›"; margin-left: 5px; color: var(--text-faint); }
+.snapvault-sync-devices.is-compact { margin-top: 14px; padding: 13px 15px 10px; border-radius: 15px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); }
+.snapvault-sync-devices-head { margin-bottom: 5px; }
+.snapvault-sync-devices-head strong { font-size: var(--font-ui-medium); }
+.snapvault-sync-device.is-compact { padding: 9px 10px 9px; margin: 0; background: transparent; border: 0; border-top: 1px solid color-mix(in srgb, var(--background-modifier-border) 66%, transparent); border-radius: 0; }
+.snapvault-sync-device.is-compact.is-current { background: transparent; box-shadow: none; }
+.snapvault-sync-device.is-compact.is-current::before { content: ""; position: absolute; }
+.snapvault-sync-devices-list { position: relative; }
+.snapvault-sync-device.is-compact.is-current .snapvault-sync-device-top { position: relative; }
+.snapvault-sync-device.is-compact.is-current { border-left: 3px solid #d97706; border-radius: 7px; padding-left: 9px; background: linear-gradient(90deg, rgba(251,191,36,.08), transparent 55%); }
+.snapvault-sync-device.is-compact .snapvault-sync-device-seen { color: var(--text-muted); }
+.snapvault-sync-devices-head .snapvault-sync-device-add { min-height: 30px; padding: 4px 12px; border-radius: 10px; color: #fff; background: linear-gradient(135deg,#e28a12,#d97706); box-shadow: 0 3px 8px rgba(180,83,9,.16); }
+
+@media (max-width: 720px) {
+  .snapvault-sync-brand-row { padding-right: 0; }
+  .snapvault-sync-language-picker { position: static; display: flex; margin: 10px 0 0 auto; width: fit-content; }
+  .snapvault-sync-view .snapvault-sync-hero-tags { position: static; grid-column: 1 / -1; }
+  .snapvault-sync-view .snapvault-sync-title-line h2 { font-size: 28px; }
+  .snapvault-sync-view .snapvault-sync-zone { padding: 13px 13px 14px; border-radius: 17px; }
+  .snapvault-sync-operation-panel { gap: 9px; padding: 12px 10px; }
+  .snapvault-sync-strategy-row { gap: 8px; flex-wrap: wrap; }
+  .snapvault-sync-strategy-row .snapvault-sync-strategy-select { flex: 1 1 140px; min-width: 0; width: auto; }
+  .snapvault-sync-strategy-list li { padding-left: 21px; padding-right: 5px; }
+  .snapvault-sync-strategy-list li::before { left: 8px; }
+  .snapvault-sync-strategy-list li.is-selected { padding-left: 21px; }
+  .snapvault-sync-operation-action { flex-basis: 78px; padding-left: 9px; }
+  .snapvault-sync-view .snapvault-sync-operation-action .snapvault-sync-primary { width: 72px; height: 72px; min-width: 72px; min-height: 72px; font-size: var(--font-ui-small); border-radius: 17px; }
+  .snapvault-sync-operation-action .snapvault-sync-primary-hint { font-size: 10px; }
+}
+
+/* 0.1.20：统一暖白底面，消除区域灰底与内部白块之间的突兀反差；新设备禁用策略样式。 */
+.snapvault-sync-view .snapvault-sync-zone { background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: 0 3px 13px rgba(70,55,25,.045); }
+.theme-dark .snapvault-sync-view .snapvault-sync-zone { box-shadow: 0 3px 13px rgba(0,0,0,.12); }
+.snapvault-sync-view .snapvault-sync-status .snapvault-sync-hero,
+.snapvault-sync-view .snapvault-sync-operation-panel,
+.snapvault-sync-view .snapvault-sync-devices.is-compact { background: rgba(217,119,6,.045); border-color: color-mix(in srgb, var(--background-modifier-border) 78%, rgba(217,119,6,.25)); box-shadow: none; }
+.snapvault-sync-view .snapvault-sync-config > .setting-item button:not(.mod-cta) { background: rgba(217,119,6,.04); border-color: var(--background-modifier-border); }
+.snapvault-sync-view .snapvault-sync-config > .setting-item button:not(.mod-cta):hover { background: rgba(217,119,6,.11); border-color: rgba(217,119,6,.32); }
+.snapvault-sync-strategy-list li { transition: color 100ms ease; }
+.snapvault-sync-strategy-list li.is-disabled { opacity: .42; }
+.snapvault-sync-strategy-row .snapvault-sync-strategy-select option:disabled { opacity: .5; }
+.snapvault-sync-strategy-restriction { margin: 8px 0 0 5px; padding: 6px 10px; max-width: 560px; border-left: 2px solid #d97706; border-radius: 0 8px 8px 0; color: var(--text-muted); background: rgba(217,119,6,.065); font-size: var(--font-ui-smaller); line-height: 1.5; }
+
+/* 统一个人设置页：顶部同步源选择，两套配置互不删除，只切换当前页面与立即同步作用域。 */
+.snapvault-sync-source-switch { display: flex; align-items: stretch; gap: 10px; margin: 0 0 15px; padding: 10px 11px; border: 1px solid var(--background-modifier-border); border-radius: 15px; background: var(--background-primary); }
+.snapvault-sync-source-label { align-self: center; flex: 0 0 auto; padding: 0 5px 0 3px; color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: 700; letter-spacing: .02em; }
+.snapvault-sync-view button.snapvault-sync-source-option { flex: 1 1 0; min-width: 0; min-height: 56px; display: flex; align-items: center; gap: 9px; padding: 8px 11px; text-align: left; white-space: normal; border: 1px solid var(--background-modifier-border); border-radius: 11px; background: var(--background-secondary); color: var(--text-normal); box-shadow: none; }
+.snapvault-sync-view button.snapvault-sync-source-option:hover { border-color: rgba(217,119,6,.45); background: rgba(217,119,6,.055); }
+.snapvault-sync-view button.snapvault-sync-source-option.is-active { border-color: #d97706; background: rgba(251,191,36,.12); box-shadow: inset 3px 0 0 #d97706; }
+.snapvault-sync-source-copy { flex: 1 1 auto; min-width: 0; }
+.snapvault-sync-source-copy strong { display: block; font-size: var(--font-ui-small); font-weight: 700; color: var(--text-normal); line-height: 1.4; }
+.snapvault-sync-source-desc { margin-top: 1px; color: var(--text-muted); font-size: 11px; line-height: 1.45; white-space: normal; }
+.snapvault-sync-source-state { flex: 0 0 auto; align-self: flex-start; padding: 1px 7px; border-radius: 999px; color: var(--text-faint); background: var(--background-primary); border: 1px solid var(--background-modifier-border); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.snapvault-sync-source-state.is-configured { color: #166534; border-color: rgba(22,163,74,.25); background: rgba(22,163,74,.08); }
+@media (max-width: 720px) {
+  .snapvault-sync-source-switch { flex-wrap: wrap; gap: 7px; padding: 9px; }
+  .snapvault-sync-source-label { flex-basis: 100%; padding: 0 2px 1px; }
+  .snapvault-sync-view button.snapvault-sync-source-option { flex-basis: calc(50% - 4px); min-height: 54px; gap: 5px; padding: 7px 8px; flex-wrap: wrap; }
+  .snapvault-sync-source-desc { display: none; }
+  .snapvault-sync-source-state { font-size: 9px; }
+}
+
+/* 1.0.2：紧凑字号与间距、扩大介绍文字区域、OSS 未连接页三区结构。 */
+.snapvault-sync-brand-row { padding-right: 0; }
+.snapvault-sync-title-line { padding-right: 245px; }
+.snapvault-sync-brand-mark { flex-basis: 42px; width: 42px; height: 42px; border-radius: 13px; font-size: 26px; }
+.snapvault-sync-view .snapvault-sync-title-line h2 { font-size: 29px; }
+.snapvault-sync-view .snapvault-sync-title-line .snapvault-sync-version { padding: 3px 9px; font-size: 10.5px; }
+.snapvault-sync-view .snapvault-sync-brand-copy .snapvault-sync-product-intro { max-width: none; margin-top: 4px; font-size: var(--font-ui-small); line-height: 1.55; }
+.snapvault-sync-view .snapvault-sync-zone { margin-bottom: 12px; padding: 12px 14px 14px; border-radius: 18px; }
+.snapvault-sync-view .snapvault-sync-intro { margin-bottom: 15px; padding: 1px 2px 5px; }
+.snapvault-sync-view .snapvault-sync-zone-title { margin-bottom: 8px; padding-bottom: 1px; font-size: 14px; }
+.snapvault-sync-view .snapvault-sync-status .snapvault-sync-hero { gap: 10px 13px; padding: 12px 14px; border-radius: 13px; }
+.snapvault-sync-view .snapvault-sync-status .snapvault-sync-hero-icon { width: 39px; height: 39px; font-size: 22px; }
+.snapvault-sync-view .snapvault-sync-hero-status { font-size: 1.17em; line-height: 1.35; }
+.snapvault-sync-view .snapvault-sync-hero-hint { margin-top: 1px; font-size: var(--font-ui-small); line-height: 1.4; }
+.snapvault-sync-view .snapvault-sync-hero-meta { gap: 3px 15px; font-size: 11px; line-height: 1.4; }
+.snapvault-sync-view .snapvault-sync-hero-tags { top: 12px; right: 14px; }
+.snapvault-sync-view .snapvault-sync-hero-tags .snapvault-sync-chip { padding: 2px 9px; font-size: 10.5px; }
+.snapvault-sync-operation-panel { gap: 14px; padding: 13px 14px 12px; border-radius: 13px; }
+.snapvault-sync-strategy-row { gap: 10px; }
+.snapvault-sync-strategy-label { font-size: 15px; }
+.snapvault-sync-strategy-row .snapvault-sync-strategy-select { min-width: 210px; height: 35px; padding: 2px 27px 2px 11px; border-radius: 10px; font-size: var(--font-ui-small); }
+.snapvault-sync-strategy-list { margin-top: 8px; gap: 1px; }
+.snapvault-sync-strategy-list li { padding: 3px 8px 3px 23px; font-size: 11.5px; line-height: 1.45; }
+.snapvault-sync-strategy-list li::before { left: 9px; top: 9px; }
+.snapvault-sync-strategy-list li.is-selected { padding-left: 23px; }
+.snapvault-sync-operation-action { flex-basis: 84px; gap: 5px; padding-left: 14px; }
+.snapvault-sync-view .snapvault-sync-operation-action .snapvault-sync-primary { width: 77px; height: 77px; min-width: 77px; min-height: 77px; padding: 6px 5px; border-radius: 17px; font-size: var(--font-ui-small); }
+.snapvault-sync-operation-action .snapvault-sync-primary-hint { font-size: 10px; line-height: 1.35; }
+.snapvault-sync-config > .setting-item { padding: 8px 0; }
+.snapvault-sync-config .setting-item-name { font-size: var(--font-ui-small); }
+.snapvault-sync-config .setting-item-description { font-size: 11px; line-height: 1.45; }
+.snapvault-sync-devices.is-compact { margin-top: 11px; padding: 11px 13px 7px; }
+.snapvault-sync-device.is-compact { padding-top: 7px; padding-bottom: 7px; }
+.snapvault-sync-source-switch { margin-bottom: 12px; padding: 8px 9px; gap: 8px; }
+.snapvault-sync-view button.snapvault-sync-source-option { min-height: 50px; padding: 6px 9px; }
+.snapvault-sync-source-copy strong { font-size: 12px; }
+.snapvault-sync-source-desc { font-size: 10.5px; }
+.snapvault-sync-language-picker { padding: 4px 7px 4px 11px; }
+.snapvault-sync-language-picker .snapvault-sync-language { height: 29px; }
+.snapvault-sync-devices-note { margin: 2px 0 8px; padding: 7px 9px; border-left: 2px solid var(--background-modifier-border); color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.5; }
+.snapvault-sync-setup-status { padding: 11px 13px; border-radius: 12px; border-left: 3px solid #10b981; background: rgba(217,119,6,.045); }
+.snapvault-sync-setup-status strong { font-size: var(--font-ui-medium); color: var(--text-normal); }
+.snapvault-sync-setup-status p { margin: 4px 0 0; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.5; }
+.snapvault-sync-operation-panel.snapvault-sync-setup-action { align-items: center; justify-content: space-between; }
+.snapvault-sync-setup-action-hint { color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.5; }
+.snapvault-sync-view .snapvault-sync-setup-action .snapvault-sync-primary { width: 74px; height: 74px; min-width: 74px; min-height: 74px; padding: 6px; border-radius: 17px; white-space: pre-line; opacity: .38; cursor: not-allowed; box-shadow: none; }
+.snapvault-sync-config > p:first-child { margin-top: 0; }
+@media (max-width: 720px) {
+  .snapvault-sync-title-line { padding-right: 0; }
+  .snapvault-sync-view .snapvault-sync-title-line h2 { font-size: 27px; }
+  .snapvault-sync-view .snapvault-sync-zone { padding: 11px 12px 12px; margin-bottom: 10px; }
+  .snapvault-sync-operation-panel { padding: 11px 9px; gap: 8px; }
+  .snapvault-sync-view .snapvault-sync-operation-action .snapvault-sync-primary { width: 68px; height: 68px; min-width: 68px; min-height: 68px; }
+  .snapvault-sync-view .snapvault-sync-hero-status { font-size: 1.12em; }
+}
+
+
+/* 1.0.3：语言移到统一设置页最外层；英文长标签可换行；标题与连接检测样式。 */
+.snapvault-sync-global-tools { display: flex; justify-content: flex-end; margin: -1px 0 9px; }
+.snapvault-sync-global-tools .snapvault-sync-language-picker { position: static; margin: 0; }
+.snapvault-sync-title-line { padding-right: 0; }
+.snapvault-sync-view .snapvault-sync-title-line h2 { font-size: 26px; }
+.snapvault-sync-view .snapvault-sync-brand-copy .snapvault-sync-product-intro { max-width: 940px; }
+.snapvault-sync-brand-copy, .snapvault-sync-product-intro, .snapvault-sync-source-copy, .snapvault-sync-source-desc, .snapvault-sync-source-state, .snapvault-sync-source-option, .snapvault-sync-view .setting-item-description { overflow-wrap: anywhere; }
+.snapvault-sync-view button.snapvault-sync-source-option { flex-wrap: wrap; }
+.snapvault-sync-source-copy { flex-basis: 120px; }
+.snapvault-sync-source-state { max-width: 100%; white-space: normal; line-height: 1.35; }
+.snapvault-sync-source-desc { word-break: normal; }
+.snapvault-sync-connection-result { min-height: 0; margin: 4px 0 2px; padding: 0; border-radius: 10px; font-size: var(--font-ui-small); line-height: 1.55; overflow-wrap: anywhere; }
+.snapvault-sync-connection-result.is-success { padding: 9px 11px; color: #166534; border: 1px solid rgba(22,163,74,.25); background: rgba(22,163,74,.08); }
+.snapvault-sync-connection-result.is-error { padding: 9px 11px; color: #a33a3a; border: 1px solid rgba(220,38,38,.28); background: rgba(220,38,38,.06); }
+@media (max-width: 720px) { .snapvault-sync-view .snapvault-sync-title-line h2 { font-size: 24px; } .snapvault-sync-source-copy { flex-basis: 90px; } .snapvault-sync-global-tools { margin-bottom: 7px; } }
+
+/* 1.0.4：本机设备行查看同步码、加入入口简化和可选赠送咖啡卡片。 */
+.snapvault-sync-device-show-code { min-height: 27px; padding: 2px 10px; border-radius: 8px; border: 1px solid rgba(217,119,6,.42); background: rgba(251,191,36,.12); color: #92400e; font-size: var(--font-ui-smaller); font-weight: 650; }
+.snapvault-sync-device-show-code:hover { background: rgba(251,191,36,.24); }
+.snapvault-sync-quick-join-title { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--background-modifier-border); color: #92400e; }
+.snapvault-sync-emergency-recovery { margin-top: 14px; padding: 9px 11px; border: 1px solid var(--background-modifier-border); border-radius: 10px; background: var(--background-secondary); }
+.snapvault-sync-emergency-recovery summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); font-weight: 600; }
+.snapvault-sync-emergency-recovery[open] summary { margin-bottom: 5px; }
+.snapvault-sync-sponsor-wrap { margin-top: 12px; }
+.snapvault-sync-sponsor-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 13px 15px; border-radius: 16px; border: 1px solid rgba(217,119,6,.24); background: rgba(217,119,6,.045); }
+.snapvault-sync-sponsor-icon { flex: 0 0 38px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 12px; font-size: 21px; background: rgba(251,191,36,.2); }
+.snapvault-sync-sponsor-copy { flex: 1 1 260px; min-width: 0; }
+.snapvault-sync-sponsor-copy strong { display: block; color: var(--text-normal); font-size: var(--font-ui-medium); }
+.snapvault-sync-sponsor-copy p { margin: 3px 0 0; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.55; }
+.snapvault-sync-sponsor-actions { flex: 1 1 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; }
+.snapvault-sync-sponsor-link { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 12px; border-radius: 9px; color: #92400e; background: rgba(251,191,36,.17); border: 1px solid rgba(217,119,6,.32); font-weight: 650; font-size: var(--font-ui-small); text-decoration: none; }
+.snapvault-sync-sponsor-link:hover { background: rgba(251,191,36,.3); text-decoration: none; }
+.snapvault-sync-sponsor-note { color: var(--text-faint); font-size: var(--font-ui-smaller); }
+
+/* 1.0.5：最顶层同一行的语言与同步源选择（下拉），避免英文来源卡片超宽。 */
+.snapvault-sync-top-controls { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 9px 18px; margin: 0 0 13px; padding: 9px 12px; border: 1px solid var(--background-modifier-border); border-radius: 14px; background: var(--background-primary); }
+.snapvault-sync-top-controls .snapvault-sync-global-tools { margin: 0; }
+.snapvault-sync-source-select-group { display: flex; align-items: center; gap: 8px; flex: 1 1 280px; min-width: 0; }
+.snapvault-sync-source-select-group label { flex: 0 0 auto; color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: 650; white-space: nowrap; }
+.snapvault-sync-source-select-group .snapvault-sync-source-select { flex: 1 1 auto; width: auto; min-width: 190px; max-width: 340px; height: 33px; margin-left: auto; border-radius: 10px; font-size: var(--font-ui-small); }
+@media (max-width: 720px) { .snapvault-sync-top-controls { align-items: stretch; gap: 7px; padding: 8px 9px; } .snapvault-sync-top-controls .snapvault-sync-global-tools { justify-content: flex-start; } .snapvault-sync-source-select-group { flex-basis: 100%; } .snapvault-sync-source-select-group .snapvault-sync-source-select { min-width: 0; max-width: none; flex: 1; margin-left: 0; } }

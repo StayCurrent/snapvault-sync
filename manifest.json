@@ -1,0 +1,11 @@
+{
+  "id": "snapvault-sync",
+  "name": "SnapVault Sync",
+  "version": "1.0.5",
+  "minAppVersion": "1.11.4",
+  "description": "End-to-end encrypted multi-device sync for Obsidian with mobile OSS, one-time pairing, safe previews, conflict recovery, sync history and rollback. 1.0 feature release.",
+  "author": "StayCurrent",
+  "authorUrl": "https://github.com/StayCurrent",
+  "isDesktopOnly": false,
+  "fundingUrl": "https://afdian.com/a/staycurrent"
+}
