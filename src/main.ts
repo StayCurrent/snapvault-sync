@@ -2,7 +2,7 @@ import { msg } from "./i18n"
 import { Notice, Platform, Plugin } from "obsidian";
 import { MobileSyncTransaction } from "./core/mobile-sync-transaction";
 import { ObsidianMobileVaultBackend } from "./platform/obsidian-mobile-backend";
-import { mountMobileSync } from "./ui/mobile-sync-app";
+import { mountMobileSyncHome } from "./ui/mobile-sync-app";
 import { resolveSyncLanguage, setSyncLanguage } from "./i18n";
 
 /**
@@ -55,7 +55,7 @@ export default class SnapVaultSyncBootstrap extends Plugin {
     } catch (error) {
       new Notice(msg("runtime.auto96", { p0: error instanceof Error ? error.message : String(error) }), 0);
     }
-    mountMobileSync(this);
+    mountMobileSyncHome(this);
   }
   onunload(): void { const impl = this.desktopImpl; if (impl) { delete (this as unknown as { desktopImpl?: Plugin }).desktopImpl; void impl.onunload?.(); } }
 }

@@ -2,12 +2,13 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha1 } from "@noble/hashes/legacy.js";
 import { toBase64 } from "../core/sync-code";
 import { utf8 } from "../core/sync-code";
+import { ObjectStoreError, type ObjectStoreClient, type ObjectStoreResponse, type ObjectStoreTransport } from "../core/cloud-connection";
 import { syncErrorMessage } from "../i18n/errors";
 
 export interface OssRestConfig { region: string; bucket: string; prefix?: string; endpoint?: string; accessKeyId: string; accessKeySecret: string; securityToken?: string; }
-export interface OssRestResponse { status: number; headers: Record<string, string>; body: Uint8Array; }
-export interface OssRestTransport { send(request: { method: string; url: string; headers: Record<string, string>; body?: Uint8Array }): Promise<OssRestResponse>; }
-export class OssRestError extends Error { constructor(readonly status: number, message: string) { super(message); this.name = "OssRestError"; } }
+export type OssRestResponse = ObjectStoreResponse;
+export type OssRestTransport = ObjectStoreTransport;
+export class OssRestError extends ObjectStoreError { constructor(status: number, message: string) { super(status, message); this.name = "OssRestError"; } }
 
 function encodePath(value: string): string { return value.split("/").map((part) => encodeURIComponent(part).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join("/"); }
 function header(headers: Record<string, string>, name: string): string { const found = Object.entries(headers).find(([key]) => key.toLowerCase() === name.toLowerCase()); return found?.[1] ?? ""; }
@@ -17,7 +18,7 @@ function header(headers: Record<string, string>, name: string): string { const f
  * 只依赖纯 Web HMAC-SHA1、requestUrl 传输和数组操作，不依赖 Node crypto；
  * 因此桌面与移动端共用同一实现。仅使用单对象 GET/PUT/DELETE 与 ListObjectsV2。
  */
-export class OssRestClient {
+export class OssRestClient implements ObjectStoreClient {
   private readonly origin: string;
   private readonly prefix: string;
   private signal?: AbortSignal;
@@ -36,25 +37,27 @@ export class OssRestClient {
     const host = parsed.host.startsWith(`${config.bucket}.`) ? parsed.host : `${config.bucket}.${parsed.host}`;
     this.origin = `https://${host}`;
   }
-  private sign(method: string, key: string, headers: Record<string, string>): string {
+  private sign(method: string, key: string, headers: Record<string, string>, bucketRequest = false): string {
     const date = header(headers, "date");
     const contentType = header(headers, "content-type");
     const ossHeaders = Object.entries(headers).filter(([name]) => name.toLowerCase().startsWith("x-oss-")).map(([name, value]) => `${name.toLowerCase()}:${value.trim()}\n`).sort().join("");
-    const resource = `/${this.config.bucket}/${this.prefix ? this.prefix + "/" : ""}${key}`;
+    const objectPath = bucketRequest ? "" : `${this.prefix ? this.prefix + "/" : ""}${key}`;
+    const resource = `/${this.config.bucket}/${objectPath}`;
     const stringToSign = `${method}\n\n${contentType}\n${date}\n${ossHeaders}${resource}`;
     return `OSS ${this.config.accessKeyId}:${toBase64(hmac(sha1, utf8(this.config.accessKeySecret), utf8(stringToSign)))}`;
   }
   /** 由同步任务设置；每次网络请求开始及响应返回后检查，取消时立即拒绝等待。 */
   setAbortSignal(signal?: AbortSignal): void { this.signal = signal; }
-  private async request(method: string, key: string, body?: Uint8Array, query = "", extraHeaders: Record<string,string> = {}): Promise<OssRestResponse> {
+  private async request(method: string, key: string, body?: Uint8Array, query = "", extraHeaders: Record<string,string> = {}, bucketRequest = false): Promise<OssRestResponse> {
     this.signal?.throwIfAborted();
     const headers: Record<string, string> = { Date: new Date().toUTCString() };
     if (body) headers["Content-Type"] = "application/octet-stream";
     if (this.config.securityToken) headers["x-oss-security-token"] = this.config.securityToken;
     Object.assign(headers, extraHeaders);
-    headers.Authorization = this.sign(method, key, headers);
+    headers.Authorization = this.sign(method, key, headers, bucketRequest);
     const encodedKey = encodePath(key);
-    const url = `${this.origin}/${this.prefix ? encodePath(this.prefix) + "/" : ""}${encodedKey}${query}`;
+    const objectPath = bucketRequest ? "" : `${this.prefix ? encodePath(this.prefix) + "/" : ""}${encodedKey}`;
+    const url = `${this.origin}/${objectPath}${query}`;
     const pending = this.transport.send({ method, url, headers, ...(body ? { body } : {}) });
     const signal = this.signal;
     const response = signal ? await Promise.race([pending, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason ?? new DOMException("Aborted", "AbortError")), { once: true }))]) : await pending;
@@ -98,8 +101,10 @@ export class OssRestClient {
     let token = "";
     for (let page = 0; page < 10000; page += 1) {
       const query = `?list-type=2&max-keys=1000&prefix=${encodeURIComponent(this.prefix ? this.prefix + "/" + prefix : prefix)}${token ? `&continuation-token=${encodeURIComponent(token)}` : ""}`;
-      // list 的 objectKey 为空；签名 canonical resource 只含 bucket + 本库前缀。
-      const response = await this.request("GET", "", undefined, query);
+      // ListObjectsV2 是 Bucket 级请求：URL 固定为根路径，V1 签名的
+      // CanonicalizedResource 为 /bucket/。库 Prefix 只进入 prefix 查询参数，
+      // 不能放进 URL 路径或签名资源，否则服务端会返回 SignatureDoesNotMatch。
+      const response = await this.request("GET", "", undefined, query, {}, true);
       const xml = new TextDecoder().decode(response.body);
       const base = this.prefix ? this.prefix + "/" : "";
       for (const match of xml.matchAll(/<(?:[\w-]+:)?Key>([\s\S]*?)<\/(?:[\w-]+:)?Key>/g)) {
@@ -113,6 +118,6 @@ export class OssRestClient {
     return keys;
   }
   /** 联通检测：最小列举请求，只验证 Endpoint、签名与列举权限，不写入任何对象。 */
-  async checkAccess(): Promise<void> { const query = `?list-type=2&max-keys=1&prefix=${encodeURIComponent(this.prefix ? this.prefix + "/" : "")}`; await this.request("GET", "", undefined, query); }
+  async checkAccess(): Promise<void> { const query = `?list-type=2&max-keys=1&prefix=${encodeURIComponent(this.prefix ? this.prefix + "/" : "")}`; await this.request("GET", "", undefined, query, {}, true); }
   private decodeXml(value: string): string { return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&"); }
 }

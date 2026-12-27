@@ -38,6 +38,7 @@ import { renderPreviewAnalysis } from "./ui/sync-preview-view";
 import { endLiveSyncProgress, mountInlineSyncProgress, showLiveSyncMessage, startLiveSyncProgress, updateLiveSyncProgress } from "./ui/sync-live-progress";
 import { SyncHistoryModal } from "./ui/sync-history-modal";
 
+type SyncSourceId = "local" | "oss" | "s3";
 interface StoredData {
   version: 1;
   preferences: SyncPreferences;
@@ -46,7 +47,7 @@ interface StoredData {
   baseline: SyncBaseline;
   lastSuccessAt?: string;
   history?: SyncHistoryEntry[];
-  activeSource?: "local" | "oss";
+  activeSource?: SyncSourceId;
   localVaultId?: string;
 }
 const CODE_SECRET = "snapvault-sync-code";
@@ -92,10 +93,14 @@ export default class SnapVaultSyncPlugin extends Plugin {
     addIcon(SYNC_ICON_ID, SNAPVAULT_SYNC_ICON);
     this.addRibbonIcon(SYNC_ICON_ID, "SnapVault Sync", () => this.openSettings());
     this.addCommand({ id: "open-sync", name: msg("runtime.auto49"), callback: () => this.openSettings() });
-    // 阿里云 OSS 与移动端共用纯 Web 控制器；桌面合并进同一个设置页，由同步源选择器切换。
-    const ossController = mountMobileSync(this, { ribbon: false, registerTab: false });
-    if (this.data.activeSource === "oss") { const ossLanguage = ossController.state?.language; if (ossLanguage && ossLanguage !== this.data.preferences.language) { this.data.preferences.language = ossLanguage; await this.save(); } }
-    const homeTab = new SyncHomeTab(this, ossController); ossController.settingsTab?.setHostRefresh(() => homeTab.display());
+    // 阿里云 OSS、S3 兼容存储与移动端共用纯 Web 控制器；桌面把三个同步源合并进同一个设置页。
+    const ossController = mountMobileSync(this, { ribbon: false, registerTab: false, provider: "oss" });
+    const s3Controller = mountMobileSync(this, { ribbon: false, registerTab: false, registerCommand: false, provider: "s3" });
+    const selectedCloud = this.data.activeSource === "s3" ? s3Controller : this.data.activeSource === "oss" ? ossController : null;
+    const selectedLanguage = selectedCloud?.state?.language; if (selectedLanguage && selectedLanguage !== this.data.preferences.language) { this.data.preferences.language = selectedLanguage; await this.save(); }
+    const homeTab = new SyncHomeTab(this, ossController, s3Controller);
+    ossController.settingsTab?.setHostRefresh(() => homeTab.display());
+    s3Controller.settingsTab?.setHostRefresh(() => homeTab.display());
     this.addSettingTab(homeTab);
     // 上次手机同步若在应用文件阶段被系统终止，先回滚半应用事务；失败时保留目录并明确提示。
     try {
@@ -266,17 +271,9 @@ export default class SnapVaultSyncPlugin extends Plugin {
 }
 
 class SyncHomeTab extends PluginSettingTab {
-  constructor(private readonly plugin: SnapVaultSyncPlugin, private readonly oss: MobileSyncController) { super(plugin.app, plugin); }
+  constructor(private readonly plugin: SnapVaultSyncPlugin, private readonly oss: MobileSyncController, private readonly s3: MobileSyncController) { super(plugin.app, plugin); }
   private root!: HTMLElement;
-  private activeSource(): "local" | "oss" { const chosen = this.plugin.data.activeSource; if (chosen === "local" || chosen === "oss") return chosen; return this.oss.state?.oss ? "oss" : "local"; }
-  private renderSourceSelector(containerEl: HTMLElement, active: "local" | "oss"): void {
-    const bar = containerEl.createDiv({ cls: "snapvault-sync-source-switch" }); bar.createSpan({ cls: "snapvault-sync-source-label", text: msg("source.title") });
-    const options: Array<{ id: "local" | "oss"; title: string; desc: string; configured: boolean }> = [
-      { id: "local", title: msg("source.local"), desc: msg("source.localDesc"), configured: this.plugin.hasLocalLibrary },
-      { id: "oss", title: msg("source.oss"), desc: msg("source.ossDesc"), configured: !!this.oss.state?.oss },
-    ];
-    for (const item of options) { const button = bar.createEl("button", { cls: `snapvault-sync-source-option${active === item.id ? " is-active" : ""}` }); button.setAttribute("aria-pressed", String(active === item.id)); const textWrap = button.createDiv({ cls: "snapvault-sync-source-copy" }); textWrap.createEl("strong", { text: item.title }); textWrap.createDiv({ cls: "snapvault-sync-source-desc", text: item.desc }); button.createSpan({ cls: `snapvault-sync-source-state${item.configured ? " is-configured" : ""}`, text: msg(item.configured ? "source.configured" : "source.notConfigured") }); button.onclick = async () => { if (active === item.id) return; this.plugin.data.activeSource = item.id; await this.plugin.save(); this.display(); }; }
-  }
+  private activeSource(): SyncSourceId { const chosen = this.plugin.data.activeSource; if (chosen === "local" || chosen === "oss" || chosen === "s3") return chosen; if (this.oss.state?.oss) return "oss"; if (this.s3.state?.oss) return "s3"; return "local"; }
   display(): void {
     decorateSyncSettingsNav(this.containerEl.ownerDocument);
     const { containerEl } = this; containerEl.empty(); containerEl.addClass("snapvault-sync-view");
@@ -284,13 +281,14 @@ class SyncHomeTab extends PluginSettingTab {
     const globalLanguage = this.plugin.data.preferences.language === "zh" || this.plugin.data.preferences.language === "en" ? this.plugin.data.preferences.language : "auto";
     setSyncLanguage(resolveSyncLanguage(globalLanguage));
     const topControls = containerEl.createDiv({ cls: "snapvault-sync-top-controls" });
-    const globalTools = topControls.createDiv({ cls: "snapvault-sync-global-tools" }); renderLanguagePicker(globalTools, globalLanguage, async (value) => { this.plugin.data.preferences.language = value; setSyncLanguage(resolveSyncLanguage(value)); const ossState = this.oss.state; if (ossState) { ossState.language = value; this.oss.saveState(ossState); } await this.plugin.save(); this.display(); });
+    const globalTools = topControls.createDiv({ cls: "snapvault-sync-global-tools" }); renderLanguagePicker(globalTools, globalLanguage, async (value) => { this.plugin.data.preferences.language = value; setSyncLanguage(resolveSyncLanguage(value)); for (const controller of [this.oss, this.s3]) { const state = controller.state; if (state) { state.language = value; controller.saveState(state); } } await this.plugin.save(); this.display(); });
     const sourceGroup = topControls.createDiv({ cls: "snapvault-sync-source-select-group" }); sourceGroup.createEl("label", { text: msg("source.title") }); const sourceSelect = sourceGroup.createEl("select", { cls: "dropdown snapvault-sync-source-select" });
-    for (const item of [{ id: "local", label: msg("source.local"), configured: this.plugin.hasLocalLibrary }, { id: "oss", label: msg("source.oss"), configured: !!this.oss.state?.oss }] as const) { const option = sourceSelect.createEl("option", { value: item.id, text: `${item.label} · ${msg(item.configured ? "source.configured" : "source.notConfigured")}` }); option.selected = source === item.id; }
-    sourceSelect.onchange = async () => { const next = sourceSelect.value === "oss" ? "oss" : "local"; if (next === source) return; this.plugin.data.activeSource = next; await this.plugin.save(); this.display(); };
+    for (const item of [{ id: "local", label: msg("source.local"), configured: this.plugin.hasLocalLibrary }, { id: "oss", label: msg("source.oss"), configured: !!this.oss.state?.oss }, { id: "s3", label: msg("source.s3"), configured: !!this.s3.state?.oss }] as const) { const option = sourceSelect.createEl("option", { value: item.id, text: `${item.label} · ${msg(item.configured ? "source.configured" : "source.notConfigured")}` }); option.selected = source === item.id; }
+    sourceSelect.onchange = async () => { const next: SyncSourceId = sourceSelect.value === "oss" ? "oss" : sourceSelect.value === "s3" ? "s3" : "local"; if (next === source) return; this.plugin.data.activeSource = next; await this.plugin.save(); this.display(); };
     this.root = containerEl.createDiv();
     const sponsor = containerEl.createDiv({ cls: "snapvault-sync-sponsor-wrap" }); renderSponsorCard(sponsor, this.plugin.manifest);
-    if (source === "oss" && this.oss.settingsTab) { this.oss.settingsTab.renderInto(this.root, () => this.activeSource() === "oss"); return; }
+    const cloudController = source === "oss" ? this.oss : source === "s3" ? this.s3 : null;
+    if (cloudController?.settingsTab) { cloudController.settingsTab.renderInto(this.root, () => this.activeSource() === source); return; }
     void this.render().then(() => localizeSyncDom(this.containerEl)).catch((error) => this.error(error));
   }
   private error(error: unknown): void {
@@ -299,7 +297,7 @@ class SyncHomeTab extends PluginSettingTab {
   private async render(): Promise<void> {
     this.root.empty();
     const intro = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-intro" });
-    const brandRow = intro.createDiv({ cls: "snapvault-sync-brand-row" }); brandRow.createDiv({ cls: "snapvault-sync-brand-mark", text: "↻" }); const brandCopy = brandRow.createDiv({ cls: "snapvault-sync-brand-copy" }); const titleLine = brandCopy.createDiv({ cls: "snapvault-sync-title-line" }); createSectionHeading(titleLine, "SnapVault Sync", "snapvault-sync-brand-heading"); titleLine.createDiv({ cls: "snapvault-sync-version", text: msg("hero.version", { version: this.plugin.manifest.version }) }); titleLine.createDiv({ cls: "snapvault-sync-source-badge", text: msg(this.activeSource() === "oss" ? "source.oss" : "source.local") }); brandCopy.createEl("p", { cls: "snapvault-sync-product-intro", text: msg("hero.productIntro") });
+    const brandRow = intro.createDiv({ cls: "snapvault-sync-brand-row" }); brandRow.createDiv({ cls: "snapvault-sync-brand-mark", text: "↻" }); const brandCopy = brandRow.createDiv({ cls: "snapvault-sync-brand-copy" }); const titleLine = brandCopy.createDiv({ cls: "snapvault-sync-title-line" }); createSectionHeading(titleLine, "SnapVault Sync", "snapvault-sync-brand-heading"); titleLine.createDiv({ cls: "snapvault-sync-version", text: msg("hero.version", { version: this.plugin.manifest.version }) }); titleLine.createDiv({ cls: "snapvault-sync-source-badge", text: msg(this.activeSource() === "oss" ? "source.oss" : this.activeSource() === "s3" ? "source.s3" : "source.local") }); brandCopy.createEl("p", { cls: "snapvault-sync-product-intro", text: msg("hero.productIntro") }); brandCopy.createEl("p", { cls: "snapvault-sync-family-hint", text: msg("hero.familyHint") });
     const connected = this.plugin.hasLocalLibrary;
     if (!connected) { this.renderSetup(); return; } const authLoader = this.root.createDiv({ cls: "snapvault-sync-page-loading" }); authLoader.createDiv({ cls: "snapvault-sync-page-loading-label", text: msg("page.checkingAccess") }); authLoader.createDiv({ cls: "snapvault-sync-page-loading-track" }).createDiv({ cls: "snapvault-sync-page-loading-bar" }); const authorized = await this.plugin.checkLocalAuthorization(); authLoader.remove(); if (!authorized) { this.renderLocalRevoked(); return; }
     const status = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status" }); createSectionHeading(status, msg("zone.status"), "snapvault-sync-zone-title");
@@ -403,7 +401,7 @@ class ManualMergeModal extends Modal {
 class SyncPreviewModal extends Modal {
   constructor(private readonly plugin: SnapVaultSyncPlugin, private readonly strategy: SyncStrategy, private readonly preview: LocalSyncPreview) { super(plugin.app); }
   onOpen(): void {
-    this.contentEl.addClass("snapvault-sync-view"); this.titleEl.setText(msg("runtime.auto89"));
+    this.modalEl.addClass("snapvault-sync-preview-modal"); this.contentEl.addClass("snapvault-sync-view"); this.titleEl.setText(msg("runtime.auto89"));
     const danger = this.preview.plan.actions.filter((a) => a.kind === "delete-local" || a.kind === "delete-remote");
     renderPreviewAnalysis(this.contentEl, this.preview.plan, STRATEGY_LABEL(this.strategy));
     if (!this.preview.plan.actions.length) { this.contentEl.createEl("p", { text: msg("runtime.auto42") }); return; }

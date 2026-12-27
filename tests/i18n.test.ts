@@ -13,6 +13,22 @@ describe("Sync UI 语言基础", () => {
     expect(msg("common.syncNow")).toBe("立即同步");
     expect(msg("mobile.created", { code: "SV-TEST" })).toContain("SV-TEST");
   });
+  it("策略短说明不重复粗体策略名，并使用当前语言的分隔符", () => {
+    setSyncLanguage("zh");
+    expect(msg("strategyGuide.separator")).toBe("：");
+    expect(msg("strategyGuide.bidirectional.short")).toBe("任何一端的更改都会同步到其他设备上。");
+    expect(msg("strategyGuide.local.short")).toBe("以本地文件为准，覆盖到云端，云端原有的文件会被删除。");
+    expect(msg("strategyGuide.remote.short")).toBe("以云端文件为准，本地原有的文件会被删除。");
+    for (const key of ["bidirectional", "local", "remote"] as const) {
+      const title = msg(`strategy.${key === "bidirectional" ? "bidirectional" : key === "local" ? "localToRemote" : "remoteToLocal"}`);
+      expect(`${title}${msg("strategyGuide.separator")}${msg(`strategyGuide.${key}.short`)}`).not.toContain(`${title}${msg("strategyGuide.separator")}${title}`);
+    }
+    setSyncLanguage("en");
+    expect(msg("strategyGuide.separator")).toBe(": ");
+    expect(msg("strategyGuide.bidirectional.short")).toBe("A change on either side is synced to the other devices.");
+    expect(msg("strategyGuide.local.short")).toBe("Local files are authoritative and replace the cloud; cloud files absent locally are deleted.");
+    expect(msg("strategyGuide.remote.short")).toBe("The cloud is authoritative and local files absent from it are deleted.");
+  });
   it("核心错误码跟随当前语言且动态参数一致", () => {
     setSyncLanguage("en"); expect(userError("file.localChanged", { path: "a.md" }).message).toBe("A local file changed during sync: a.md");
     expect(userError("state.concurrent").message).toContain("Another device updated");

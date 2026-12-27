@@ -19,4 +19,14 @@ describe("移动端非敏感状态存储", () => {
     const s = memoryStorage(); const store = new MobileStateStore(s, "vault-a"); const state: MobileStoredState = { ...defaults, baseline: { entries: { "old.md": { hash: "abc", size: 9 } } }, history: [{ at: "2026-12-26T00:00:00.000Z", strategy: "bidirectional", status: "success", deviceName: "ThinkPad", upload: 1 }] };
     store.save({ ...state, newDevice: true }); const loaded = store.load(defaults); expect(loaded.baseline).toEqual(state.baseline); expect(loaded.history).toEqual(state.history); expect(loaded.newDevice).toBe(true);
   });
+  it("保留 S3 存储类型与寻址方式，同时兼容缺少 provider 的旧 OSS 状态", () => {
+    const s = memoryStorage(); const store = new MobileStateStore(s, "vault-s3");
+    const s3 = { ...defaults, language: "auto" as const, oss: { provider: "s3" as const, region: "us-east-1", bucket: "notes.example", prefix: "sync", endpoint: "https://s3.us-east-1.amazonaws.com", pathStyle: false } };
+    store.save(s3);
+    expect(store.load(defaults)).toEqual(s3);
+    const legacy = { ...defaults, language: "auto" as const, oss: { region: "cn-hangzhou", bucket: "legacy-bucket", prefix: "" } };
+    store.save(legacy);
+    expect(store.load(defaults)).toEqual(legacy);
+    expect(store.load(defaults).oss).not.toHaveProperty("provider");
+  });
 });

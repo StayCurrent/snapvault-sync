@@ -16,6 +16,34 @@ const ACTIONS: readonly SyncFilterRuleAction[] = ["exclude", "include"];
 const TARGETS: readonly SyncFilterRuleTarget[] = ["filename", "path"];
 const MODES: readonly SyncFilterRuleMode[] = ["wildcard", "contains", "exact", "regex"];
 
+interface SavedFilterFocus { path: string; start: number | null; end: number | null; }
+function captureFilterFocus(root: HTMLElement): SavedFilterFocus | null {
+  const active = root.ownerDocument.activeElement;
+  if (!active || !root.contains(active) || !["INPUT", "TEXTAREA", "SELECT"].includes(active.tagName)) return null;
+  const path: string[] = [];
+  let current: Element | null = active;
+  while (current && current !== root) {
+    const parent: HTMLElement | null = current.parentElement; if (!parent) return null;
+    let index = 1;
+    for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) if (sibling.tagName === current.tagName) index += 1;
+    path.unshift(`${current.tagName}:nth-of-type(${index})`); current = parent;
+  }
+  let start: number | null = null; let end: number | null = null;
+  if (active.tagName === "INPUT" || active.tagName === "TEXTAREA") {
+    try { const control = active as HTMLInputElement | HTMLTextAreaElement; start = control.selectionStart; end = control.selectionEnd; } catch { /* Some input types have no text selection. */ }
+  }
+  return { path: path.join(" > "), start, end };
+}
+function restoreFilterFocus(root: HTMLElement, saved: SavedFilterFocus | null): void {
+  if (!saved?.path) return;
+  const target = root.querySelector(`:scope > ${saved.path}`) as HTMLElement | null;
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  if ((target.tagName === "INPUT" || target.tagName === "TEXTAREA") && saved.start !== null && saved.end !== null) {
+    try { (target as HTMLInputElement | HTMLTextAreaElement).setSelectionRange(saved.start, saved.end); } catch { /* Non-text inputs do not preserve a caret. */ }
+  }
+}
+
 export interface SyncFilterModalOptions {
   app: App;
   initial: SyncFilterSettings;
@@ -75,6 +103,9 @@ export class SyncFilterModal extends Modal {
   }
   private changed(): void { this.preset = "custom"; this.analysis = null; this.analysisError = null; this.render(); }
   private render(): void {
+    const previousShell = this.contentEl.querySelector<HTMLElement>(".sv-filter-shell");
+    const previousScrollTop = previousShell?.scrollTop ?? 0;
+    const savedFocus = captureFilterFocus(this.contentEl);
     this.contentEl.empty(); this.contentEl.addClass("snapvault-sync-view", "sv-filter-editor");
     const shell = this.contentEl.createDiv({ cls: "sv-filter-shell" });
     const top = shell.createDiv({ cls: "sv-filter-top" }); const mark = top.createDiv({ cls: "sv-filter-top-mark" }); setIcon(mark, "arrow-down-up"); const copy = top.createDiv({ cls: "sv-filter-top-copy" }); copy.createEl("strong", { text: msg("filterUi.title") }); copy.createEl("p", { text: msg("filterUi.subtitle") }); const local = top.createSpan({ cls: "sv-filter-local-pill" }); setIcon(local, "shield-check"); local.createSpan({ text: msg("filterUi.localOnly") });
@@ -83,6 +114,9 @@ export class SyncFilterModal extends Modal {
     const aside = layout.createDiv({ cls: "sv-filter-aside" }); const summary = aside.createDiv({ cls: "sv-filter-summary" }); this.summaryEl = summary; const tester = aside.createDiv({ cls: "sv-filter-tester" }); this.renderTester(tester);
     this.renderFooter(shell);
     this.drawSummary(); this.drawTester();
+    restoreFilterFocus(this.contentEl, savedFocus);
+    const restoreScroll = (): void => { if (shell.isConnected) shell.scrollTop = Math.min(previousScrollTop, Math.max(0, shell.scrollHeight - shell.clientHeight)); };
+    restoreScroll(); window.requestAnimationFrame(restoreScroll);
     if (this.invalidRuleCount() === 0 && !this.sizeError) void this.requestAnalysis(); else { this.analyzing = false; this.updateFooter(); }
   }
   private section(parent: HTMLElement, icon: IconName, title: string, desc: string, cls: string): HTMLElement { const card = parent.createDiv({ cls: `sv-filter-card ${cls}` }); const mark = card.createDiv({ cls: "sv-filter-section-mark" }); setIcon(mark, icon); mark.setAttribute("aria-hidden", "true"); const copy = card.createDiv({ cls: "sv-filter-section-copy" }); copy.createEl("strong", { text: title }); copy.createEl("p", { text: desc }); return card; }

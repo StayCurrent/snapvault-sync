@@ -1,5 +1,107 @@
 # Changelog
 
+## 1.0.24 — 2026-12-27
+
+### Mobile source selector and conflict handling
+- Kept the mobile sync-source label and dropdown on one line at every narrow width by removing the 420px stacked wrap rules.
+- Rebuilt the mobile conflict flow as one Modal: conflict list, local/remote confirmation and manual merge now switch views inside the same window, eliminating the stacked native close buttons.
+- Removed the mobile conflict path's `window.confirm` dependency. Local/remote conflict choices now use an in-page confirmation with bottom Resolve and Close actions.
+- Added sticky bottom action bars for the mobile conflict list, confirmation and merge views; the merge actions are now labeled Resolve and Close and no longer sit below oversized textareas.
+- Result modals now open conflict/recovery follow-up windows only after their own close callback, avoiding another stacked-window transition.
+
+### Validation
+- 30 test files and 125 tests passed; typecheck and production builds passed.
+- Added UI-structure regressions for the single conflict modal, deferred result-modal handoff and unwrapped source selector.
+- Real Obsidian mobile interaction and visual confirmation remain pending; no native CUA access was available.
+
+## 1.0.23 — 2026-12-27
+
+### Compact sync preview modal
+- Added a dedicated preview-modal class for the mobile cloud and desktop local sync previews.
+- On mobile widths up to 720px, the modal, content surface, hero card, stat tiles, alerts, action list and empty state use 2px corners instead of large rounded corners.
+- Reduced mobile preview typography and icon sizing: hero title to 16px, stat values to 16px, stat icons to 14px, the 42px hero icon to 32px, and supporting text, badges and gaps proportionally smaller.
+- Desktop previews receive a lighter compaction of the title, hero icon, stat values, heading and empty-state icon.
+
+### Validation
+- 29 test files and 122 tests passed; typecheck and production builds passed.
+- The native mobile and desktop preview layouts still need a visual retest; no Obsidian CUA access was available.
+
+## 1.0.22 — 2026-12-27
+
+### Interface polish
+- Connection share information now uses a labeled, full-width multiline textarea with four rows (larger on mobile), wrapped long links and the Apply action on its own row below.
+- The cloud setup explanation is now a dedicated, smaller and lower-contrast muted note.
+- The SnapVault Sync introduction now includes a one-line family note: Sync handles encrypted sync, while scheduled backups and historical restore points use SnapVault Backup.
+
+### Validation
+- 29 test files and 122 tests passed; typecheck and production builds passed.
+- Copy coverage confirms both Chinese and English strings; the new textarea, sizing and native layout still need the user's Obsidian/mobile visual check.
+
+## 1.0.21 — 2026-12-27
+
+### Section heading `DOMTokenList` fix
+- Fixed the S3 setup page failing with `Failed to execute 'add' on 'DOMTokenList': The token provided ('snapvault-sync-quick-join-title snapvault-sync-plain-heading') contains HTML space characters, which are not valid in tokens.`
+- The shared section-heading helper accepted a combined class string and passed it as one token to Obsidian's `addClass`. It now splits surrounding or internal whitespace into individual classes before adding them, preserving both heading styles.
+- Added regression tests for combined, repeated and surrounding whitespace class strings.
+
+### Validation
+- 29 test files and 122 tests passed; typecheck and production builds passed.
+- The fix is verified by unit tests and the production build. The native S3 setup page was not opened through CUA; retesting on the user's Obsidian/mobile environment is still required.
+
+## 1.0.20 — 2026-12-27
+
+### OSS recovery listing signature fix
+- Fixed mobile Recovery failing with OSS `403 SignatureDoesNotMatch` when the library was configured with a non-empty Prefix. ListObjectsV2 and access probes are Bucket-level requests: they now use `/` and sign `/<bucket>/`, while the library Prefix is sent only as the `prefix` query parameter.
+- Object GET, PUT, DELETE and conditional writes keep the Prefix in both the request path and the signed canonical resource, so normal object access is unchanged.
+- Added independent HMAC-SHA1 reference tests for bucket-level listing, pagination, access probes and prefixed object requests, plus a strict in-memory OSS that rejects invalid signatures during Recovery listing and decryption.
+
+### Validation
+- 28 test files and 120 tests passed; typecheck and production builds passed.
+- The logic is validated against the published OSS V1 signing and ListObjectsV2 contracts. Real OSS Bucket/network verification and the Android recovery retest still require the user's environment; no real credentials were read and native Obsidian CUA access was not retried.
+
+## 1.0.19 — 2026-12-27
+
+### Independent OSS and S3 sync sources
+- Desktop source selector now lists **Local / NAS**, **Alibaba Cloud OSS**, and **S3-compatible storage** as three independent sources. Mobile adds a top-level **OSS / S3** source selector when choosing cloud storage.
+- OSS and S3 each use separate secret slots, connection state, data keys, code/recovery state, and sync baselines. Configuring OSS no longer hides or blocks configuring S3; both can remain configured and switching sources only changes the active target.
+- A one-time migration moves an S3 connection saved by the pre-release 1.0.18 shared cloud slot into the dedicated S3 secret slots without changing its vault state. Ordinary OSS connections remain on the original OSS slots.
+- Removed the secondary "storage provider" dropdown from the cloud connection form; each source page only shows fields relevant to OSS or S3.
+- Pairing share links are validated against the current source; a link for another provider shows a clear message instead of silently switching or overwriting the form.
+- Disconnecting a cloud source now clears that source's saved local state as well as its secret slots, without touching the other cloud source.
+
+### Filter editor scroll and focus
+- Toggling size controls, changing types/presets, editing/adding/removing rules, or resetting defaults now preserves the filter modal scroll position instead of jumping to the top.
+- Text inputs restore their focus and caret after the form refresh where the control still exists; scrolling is clamped if the rebuilt form becomes shorter.
+- Async analysis completion still updates only summary/statistics and does not rebuild the form.
+
+### Validation
+- 27 test files and 117 tests passed; typecheck and production builds passed.
+- Native Obsidian UI verification for the new three-source desktop/mobile selector and scroll preservation is still required in the user's test environment; the earlier CUA access request timed out and was not retried. Real S3 connectivity and Android device regression remain pending.
+
+## 1.0.18 — 2026-12-27
+
+### S3-compatible cloud storage
+- Added **S3-compatible storage** alongside Alibaba Cloud OSS in the cloud storage setup form. One cloud slot holds either OSS or S3; existing OSS connections without a provider field remain OSS.
+- Added a pure-Web **AWS Signature V4** client with HTTPS-only endpoints, custom Region, Bucket, Prefix, optional Session Token, conditional If-Match / If-None-Match writes, ListObjectsV2 pagination and abort propagation.
+- Supports both path-style addressing (default for broad S3-compatible compatibility) and virtual-hosted addressing. AWS S3 can use its regional default endpoint; other providers can set an explicit HTTPS endpoint.
+- Shared encrypted repository, recovery, device management, one-time pairing and cloud connection share links now work with either provider. S3 share links carry only non-secret destination fields and the short-lived code, never access keys or session tokens.
+- Added a storage-provider selector, provider-specific field hints and S3 path-style toggle to the mobile/desktop shared cloud setup UI. Source labels show OSS or S3 once configured.
+
+### Quality and compatibility
+- Removed the only source import from the sibling backup project and switched TypeScript resolution to this repository's own dependencies, so a clean checkout is self-contained.
+- Removed the remaining `any` escapes in the shared mobile settings wrapper.
+- Corrected the README installation wording to manual GitHub Releases installation while the official Obsidian community plugin index does not list this plugin.
+- Kept legacy OSS local state and OSS pairing links readable; S3 state is stored only as non-secret provider/region/bucket/prefix/endpoint/pathStyle fields.
+- Validation: 26 test files and 115 tests passed; typecheck and production builds passed. S3 verification uses deterministic SigV4 reference checks and in-memory S3/encrypted-repository/pairing integration tests. No live AWS/R2/MinIO credentials were used; actual Obsidian UI verification for the new S3 form and Android 1.0.17/1.0.18 device regression remain pending.
+
+## 1.0.17 — 2026-12-27
+
+### Fixes and mobile polish
+- **Strategy descriptions:** removed duplicate bold strategy names and colons from the three short descriptions; the title/description separator now follows the active language (Chinese full-width colon, English colon plus space).
+- **Mobile filter header:** the sync scope title, explanatory text and local-only badge now use a two-column mobile layout. The introduction gets the full remaining width, wraps normally with larger text, and the badge sits on its own line instead of squeezing the header.
+- **Conflict dialogs:** opening manual merge now closes the conflict center first, so two modal close buttons are never stacked at the mobile top-right. Closing, cancelling or saving the merge returns to one freshly rendered conflict center.
+- **Validation:** 25 test files and 105 tests passed; typecheck and production builds passed. The Android 1.0.16 functional test was reported as normal by the project owner. Desktop Obsidian actual UI verification and a 360px CSS viewport check passed for the fixes; the final 1.0.17 Android device re-check is still pending.
+
 ## 1.0.16 — 2026-12-27
 
 ### Local sync scope and filtering

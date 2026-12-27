@@ -17,8 +17,8 @@ export function renderOperationPanel(parent: HTMLElement, options: { strategy: S
   const select = row.createEl("select", { cls: "dropdown snapvault-sync-strategy-select" });
   const allowed = options.allowedStrategies; const allowedSet = allowed ? new Set<string>(allowed) : null;
   for (const item of STRATEGIES) { const option = select.createEl("option", { text: msg(item.title), value: item.value }); option.selected = item.value === options.strategy; if (allowedSet && !allowedSet.has(item.value)) option.disabled = true; }
-  const list = strategy.createEl("ul", { cls: "snapvault-sync-strategy-list" }); const colon = "\uFF1A"; const rows: Array<{ value: SyncStrategy; element: HTMLLIElement }> = [];
-  for (const item of STRATEGIES) { const selected = item.value === options.strategy; const line = list.createEl("li", { cls: `${selected ? "is-selected" : ""}${allowedSet && !allowedSet.has(item.value) ? " is-disabled" : ""}`.trim() }); line.createEl("strong", { text: msg(item.title) }); line.appendText(`${colon}${msg(item.description)}`); rows.push({ value: item.value, element: line }); }
+  const list = strategy.createEl("ul", { cls: "snapvault-sync-strategy-list" }); const separator = msg("strategyGuide.separator"); const rows: Array<{ value: SyncStrategy; element: HTMLLIElement }> = [];
+  for (const item of STRATEGIES) { const selected = item.value === options.strategy; const line = list.createEl("li", { cls: `${selected ? "is-selected" : ""}${allowedSet && !allowedSet.has(item.value) ? " is-disabled" : ""}`.trim() }); line.createEl("strong", { text: msg(item.title) }); line.appendText(`${separator}${msg(item.description)}`); rows.push({ value: item.value, element: line }); }
   select.setAttribute("aria-label", msg("runtime.auto53"));
   // 只更新选中行和字段，不重建设置页，避免切换策略时 OSS 状态重新读取造成卡顿。
   select.onchange = () => { const next = select.value as SyncStrategy; if (allowedSet && !allowedSet.has(next)) { select.value = options.strategy; return; } options.onStrategy(next); for (const item of rows) item.element.toggleClass("is-selected", item.value === next); };

@@ -4,6 +4,7 @@ import { msg } from "../i18n";
 export interface SyncResultCounts { upload: number; download: number; "delete-local": number; "delete-remote": number; conflict: number; }
 /** 同步完成后的独立结果卡：清楚告知成功，不自动关闭，由用户选择完成或查看恢复区。 */
 export class SyncResultModal extends Modal {
+  private pendingOpen?: () => void;
   constructor(app: App, private readonly counts: SyncResultCounts, private readonly conflicts: number, private readonly openRecovery?: () => void, private readonly openConflicts?: () => void) { super(app); }
   onOpen(): void {
     this.contentEl.addClass("snapvault-sync-view", "snapvault-sync-result-modal"); this.titleEl.setText(msg("result.title"));
@@ -21,8 +22,13 @@ export class SyncResultModal extends Modal {
     if (conflictCount > 0) { const alert = this.contentEl.createDiv({ cls: "snapvault-sync-result-conflict-note" }); const icon = alert.createDiv({ cls: "snapvault-sync-result-conflict-icon" }); setIcon(icon, "shield-alert"); icon.setAttribute("aria-hidden", "true"); alert.createDiv({ cls: "snapvault-sync-result-conflict-copy", text: msg("result.conflictNotice", { count: conflictCount }) }); }
     this.contentEl.createEl("p", { cls: "snapvault-sync-result-summary", text: msg("sync.completed", { uploaded: this.counts.upload, downloaded: this.counts.download, deletedLocal: this.counts["delete-local"], deletedRemote: this.counts["delete-remote"], conflicts: conflictCount }) });
     const bar = new Setting(this.contentEl);
-    if (conflictCount > 0 && this.openConflicts) bar.addButton((b) => b.setButtonText(msg("result.resolveConflicts")).setCta().onClick(() => { this.close(); this.openConflicts?.(); }));
-    if (this.openRecovery) bar.addButton((b) => b.setButtonText(msg("result.recovery")).onClick(() => { this.close(); this.openRecovery?.(); }));
+    if (conflictCount > 0 && this.openConflicts) bar.addButton((b) => b.setButtonText(msg("result.resolveConflicts")).setCta().onClick(() => { this.pendingOpen = this.openConflicts; this.close(); }));
+    if (this.openRecovery) bar.addButton((b) => b.setButtonText(msg("result.recovery")).onClick(() => { this.pendingOpen = this.openRecovery; this.close(); }));
     bar.addButton((b) => { b.setButtonText(msg("result.close")).onClick(() => this.close()); if (conflictCount === 0) b.setCta(); });
+  }
+  onClose(): void {
+    const open = this.pendingOpen;
+    this.pendingOpen = undefined;
+    if (open) window.setTimeout(open, 0);
   }
 }

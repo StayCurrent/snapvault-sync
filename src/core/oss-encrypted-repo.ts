@@ -1,18 +1,18 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
-import { OssRestClient, OssRestError } from "../targets/oss-rest-client";
+import { ObjectStoreError, type ObjectStoreClient } from "./cloud-connection";
 import { fromBase64, toBase64, toHex, utf8, type WrappedVaultKey } from "./sync-code";
 import { openSyncRecord, sealSyncRecord, syncNamespace, verifySyncManifest, type EncryptedJsonRecord, type SyncDeviceInfo, type SyncManifest } from "./sync-protocol";
 import { userError } from "../i18n/errors";
 
 /**
- * 阿里云 OSS 上的端到端加密同步仓库（桌面与移动共用，纯 Web 客户端）。
+ * OSS / S3 对象存储上的端到端加密同步仓库（桌面与移动共用，纯 Web 客户端）。
  * 所有文件名只含密文摘要、随机 ID 或非敏感固定名称；不缓存明文到磁盘。
  */
 export class OssEncryptedRepository {
   readonly root = "oss";
   readonly namespaceDir: string;
-  constructor(readonly client: OssRestClient, readonly vaultId: string, readonly context = "main") { this.namespaceDir = syncNamespace(vaultId, context); }
+  constructor(readonly client: ObjectStoreClient, readonly vaultId: string, readonly context = "main") { this.namespaceDir = syncNamespace(vaultId, context); }
   private obj(digest: string): string { if (!/^[0-9a-f]{64}$/.test(digest)) throw userError("object.digestInvalid"); return `${this.namespaceDir}/objects/${digest.slice(0, 2)}/${digest}.json`; }
   async initialize(): Promise<void> { /* 对象存储无需预建目录 */ }
   async putRecord(key: Uint8Array, purpose: string, value: unknown): Promise<string> { const record = sealSyncRecord(key, this.vaultId, purpose, value); const bytes = utf8(JSON.stringify(record)); const digest = toHex(sha256(bytes)); await this.client.put(this.obj(digest), bytes); return digest; }
@@ -31,12 +31,12 @@ export class OssEncryptedRepository {
       if (manifest.generation !== current.generation + 1 || manifest.previousDigest !== current.digest) throw userError("state.changed");
       const record = sealSyncRecord(key, this.vaultId, "main-head", manifest);
       try { await this.client.put(path, utf8(JSON.stringify(record)), { ifMatch: currentMeta.etag }); }
-      catch (error) { if (error instanceof OssRestError && (error.status === 412 || error.status === 409)) throw userError("state.concurrent"); throw error; }
+      catch (error) { if (error instanceof ObjectStoreError && (error.status === 412 || error.status === 409)) throw userError("state.concurrent"); throw error; }
     } else {
       if (manifest.generation !== 1 || manifest.previousDigest) throw userError("state.notInitialized");
       const record = sealSyncRecord(key, this.vaultId, "main-head", manifest);
       try { await this.client.put(path, utf8(JSON.stringify(record)), { ifNoneMatch: "*" }); }
-      catch (error) { if (error instanceof OssRestError && (error.status === 412 || error.status === 409)) throw userError("state.alreadyInitialized"); throw error; }
+      catch (error) { if (error instanceof ObjectStoreError && (error.status === 412 || error.status === 409)) throw userError("state.alreadyInitialized"); throw error; }
     }
   }
   async putDevice(key: Uint8Array, device: SyncDeviceInfo): Promise<void> { if (!/^[A-Za-z0-9_-]{8,64}$/.test(device.deviceId) || !device.name.trim() || device.name.length > 80) throw userError("device.invalid"); await this.client.put(`${this.namespaceDir}/devices/${device.deviceId}.json`, utf8(JSON.stringify(sealSyncRecord(key, this.vaultId, `device:${device.deviceId}`, device)))); }

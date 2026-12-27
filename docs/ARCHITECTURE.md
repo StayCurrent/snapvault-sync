@@ -15,7 +15,7 @@ English diagram: [architecture-en.svg](assets/architecture-en.svg)
 | 边界 | 内容 |
 |---|---|
 | 你的 Vault | 可读的 Markdown、Canvas、附件；`.obsidian` 等隐藏目录默认排除 |
-| 中转仓库 | 本地绝对目录／已挂载 NAS，或 OSS Bucket＋Prefix；只存密文对象、加密 head、加密设备记录和恢复区密文 |
+| 中转仓库 | 本地绝对目录／已挂载 NAS，或云端对象存储（OSS／S3 Bucket＋Prefix）；只存密文对象、加密 head、加密设备记录和恢复区密文 |
 | 其他设备 | 必须拥有已授权设备记录，并持有由一次性码＋已有设备批准交付的随机数据密钥 |
 
 ### 可选配置同步（默认关闭）
@@ -24,13 +24,18 @@ English diagram: [architecture-en.svg](assets/architecture-en.svg)
 ### 本机同步范围与过滤（1.0.16）
 
 每条同步先用本机过滤策略判定：文件类型（笔记、图片、PDF、Office、音频、视频、压缩包、其他）、单文件大小上限、文件名／相对路径规则。规则支持排除或仅包含；排除优先，包含规则非空时仅允许同时满足类型且命中包含规则的路径。隐藏内部路径与 `node_modules` 永远不可被覆盖。被过滤的远端条目继续保留在加密主清单中；本地旧基线保存为 `dormant`，重新纳入时不以旧基线推断删除，只有一侧存在时补齐，两侧都存在才进行三方比较。试算仅读取路径与大小元数据。
+
+### 云端对象存储：OSS 与 S3 独立来源（1.0.19–1.0.20）
+
+桌面同步源为 **本地 / NAS**、**阿里云 OSS**、**S3 兼容存储** 三个独立选项；移动端在 OSS 与 S3 之间选择。OSS 与 S3 各自使用独立密钥槽、连接状态、恢复码、数据密钥和同步基线，可同时保留，切换活动来源只改变显示与同步目标。首台设备创建库时两个云端来源互不共享密钥。OSS 使用原生 REST V1 签名，S3 使用纯 Web AWS Signature V4。S3 配置包含 Region、Bucket、Prefix、自定义 HTTPS Endpoint（AWS 可用默认区域地址）、AccessKey ID、Secret Access Key、可选 Session Token 与路径／虚拟主机寻址开关。两者共用同一个 `ObjectStoreClient` 接口、加密仓库、恢复区、设备记录和一次性配对协议。S3 条件写使用标准 If-Match／If-None-Match，列举使用 ListObjectsV2 分页；取消信号沿现有网络请求传播。旧 OSS 连接缺少 provider 时继续按 OSS 处理；1.0.18 候选曾把 S3 存在旧共享云端槽中，1.0.19 会将该状态一次性迁移到 S3 独立密钥槽。1.0.20 修正 OSS 列举的 Bucket 级寻址与 V1 签名：`ListObjectsV2` 与联通检测请求根路径 `/`，签名资源为 `/bucket/`，库 Prefix 只作为 `prefix` 查询参数；单对象读写仍将 Prefix 纳入 URL 路径和签名资源。
+
 ### 一次同步
 
 1. **扫描**：桌面扫描本地目录；移动端通过 Vault 后端读取文件。
 2. **预检**：按同步基线和远端清单比较哈希，得到上传、下载、删除、冲突计划。超过 50% 的大变更、删除、冲突会单独提示。
 3. **确认**：打开“每次同步前确认”时展示预检和确认按钮。关闭后不弹任何窗口；状态区域显示内嵌进度，结果只显示右上角临时 Notice。
 4. **加密**：文件用随机数据密钥通过 XChaCha20-Poly1305 加密；每个对象有随机 nonce 与认证标签。清单／设备记录／恢复记录也加密。
-5. **传输**：本地/NAS 用文件系统；OSS 使用原生 REST＋签名；手机纯 Web 加密。并发任务受控，可取消。
+5. **传输**：本地/NAS 用文件系统；OSS 使用原生 REST＋V1 签名；S3 使用 AWS SigV4；手机纯 Web 加密与签名。并发任务受控，可取消。
 6. **提交与回滚**：下载先写暂存，按事务应用并保留日志；最后发布新的加密主 head。同步前检查设备是否仍在授权列表。
 7. **完成**：保存成功基线、历史和最后成功时间；实时进度短暂显示 100% 后回到空闲。失败保留原因并回滚到提交前状态。
 
@@ -45,7 +50,7 @@ English diagram: [architecture-en.svg](assets/architecture-en.svg)
 
 ### 添加设备：共用一套协议
 
-OSS 与本地/NAS 都使用 `PairingStore`：读取／写入／列举／删除短时配对消息。OSS 用 REST 实现，本地用共享目录实现。
+OSS、S3 与本地/NAS 都使用 `PairingStore`：读取／写入／列举／删除短时配对消息。OSS/S3 通过对象存储客户端实现，本地用共享目录实现。连接分享链接只带非秘密连接信息与短时码，S3 链接额外带存储类型和寻址方式，不包含任何密钥或 Session Token。
 
 ```text
 已有设备生成 X25519 临时密钥与 6 位码（不写密码到仓库）
@@ -63,12 +68,16 @@ OSS 与本地/NAS 都使用 `PairingStore`：读取／写入／列举／删除�
 
 ### 撤销
 
-1.x 为协作式软撤销：从授权列表删除记录（OSS 删除失败时写加密 `revokedAt` 标记）。设备在同步、移除操作、加载授权页或刷新设备列表时检查自身记录；一旦缺失立即进入“已移出同步库”页，只保留重新输入一次性码。其他设备下次读取列表时不再显示已吊销记录。强撤销与密钥轮换留待 2.0。
+1.x 为协作式软撤销：从授权列表删除记录（云端对象存储删除失败时写加密 `revokedAt` 标记）。设备在同步、移除操作、加载授权页或刷新设备列表时检查自身记录；一旦缺失立即进入“已移出同步库”页，只保留重新输入一次性码。其他设备下次读取列表时不再显示已吊销记录。强撤销与密钥轮换留待 2.0。
 
 ## English
 ### Local filters (1.0.16)
 
 Each sync first applies local rules: file category, per-file size limit, and filename/path exclude or include-only rules. Exclusions win; include rules form a whitelist within enabled categories; hidden internals and node_modules can never be overridden. Filtered remote entries remain in the encrypted manifest and previous baselines stay dormant. Re-entering paths never propagate a deletion inferred from stale baseline: one-sided copies upload/download safely, while two-sided content uses the old baseline for three-way comparison. Live estimation reads metadata only.
+
+### Cloud object storage: independent OSS and S3 sources (1.0.19–1.0.20)
+
+Desktop sync sources are **Local / NAS**, **Alibaba Cloud OSS** and **S3-compatible storage**; mobile lets the user choose OSS or S3. OSS and S3 each have separate secret slots, connection state, recovery-code state, data keys and sync baselines. Both may remain configured, and changing the active source only changes the displayed target. OSS uses native REST V1 signatures and S3 uses pure-Web AWS Signature V4. S3 accepts Region, Bucket, Prefix, a custom HTTPS endpoint (AWS may use the regional default), AccessKey ID, Secret Access Key, optional Session Token and a path-style/virtual-hosted toggle. Both providers share the `ObjectStoreClient` contract, encrypted repository, Recovery, device records and one-time pairing. Conditional writes use standard If-Match / If-None-Match, listing uses ListObjectsV2 pagination, and abort signals propagate through the existing transport. Legacy OSS state without a provider remains OSS; the 1.0.18 release candidate briefly stored S3 in the shared cloud slot, and 1.0.19 migrates that state once into dedicated S3 secret slots. 1.0.20 fixes OSS bucket-level listing and V1 signing: ListObjectsV2 and access probes use the bucket root `/` and sign `/bucket/`, while the library Prefix is only a `prefix` query parameter. Single-object reads and writes still include the Prefix in the request path and signed resource.
 
 ### Optional configuration sync (off by default)
 
@@ -77,14 +86,14 @@ Hidden paths are ignored by default. After the user enables configuration sync f
 
 **Plaintext stays on your device; encryption and decryption happen locally; the repository stores ciphertext only.** There is no SnapVault account server that can read your notes.
 
-- **Source:** a desktop vault folder or mounted NAS, or an OSS bucket/prefix. Hidden paths such as `.obsidian`, `.git`, and `.trash` are excluded by default.
+- **Source:** a desktop vault folder or mounted NAS, or an OSS/S3 bucket and prefix. Hidden paths such as `.obsidian`, `.git`, and `.trash` are excluded by default.
 - **Scan → preview:** hashes are compared with the last baseline and remote manifest to plan uploads, downloads, deletions and conflicts. Large changes, deletes and conflicts are reported.
 - **Review on or off:** with confirmation on, the preview explains every action. With it off, no preview, risk or result dialog opens; live Status progress stays visible and a transient Notice reports the outcome.
-- **Encrypt → transport:** files use XChaCha20-Poly1305 with a random data key and fresh nonces. OSS uses native signed REST; local/NAS uses the filesystem. Mobile does the same cryptography in Web code.
+- **Encrypt → transport:** files use XChaCha20-Poly1305 with a random data key and fresh nonces. OSS uses native signed REST, S3 uses AWS SigV4, local/NAS uses the filesystem, and mobile does the same cryptography and signing in Web code.
 - **Commit:** download into staging, apply through a journaled transaction, then publish the next encrypted main head after checking device authorization. Failures roll back.
 - **Conflicts:** both local and remote versions are kept. A conflict copy is written as `.sync-conflict-<time>-<device>`. The result and Status area link to the conflict center, which reads the real adapter directory and the committed conflict paths, not only the possibly stale `vault.getFiles()` cache. Old versions enter Recovery before they are overwritten/removed.
 - **Recovery/history:** encrypted old versions stay seven days and can be restored in place or as a copy. History stores counts and timestamps only.
-- **Device pairing:** OSS and local/NAS share `PairingStore` and the X25519 + six-digit HMAC + encrypted-key-response protocol. Offers last five minutes, lock after three wrong codes, and succeed once. The device appears only after its first successful sync. Long recovery codes are emergency-only and Argon2id-wrapped.
+- **Device pairing:** OSS, S3 and local/NAS share `PairingStore` and the X25519 + six-digit HMAC + encrypted-key-response protocol. Offers last five minutes, lock after three wrong codes, and succeed once. The device appears only after its first successful sync. Long recovery codes are emergency-only and Argon2id-wrapped.
 - **Revocation (1.x):** cooperative. Encrypted device records are removed or marked `revokedAt`; devices recheck on sync, management operations and refresh, then switch to a reauthorization-only page. Strong revocation and key rotation are planned for 2.0.
 
 The SnapVault family has two separate plugins: **SnapVault Backup** creates scheduled backup snapshots; **SnapVault Sync** keeps multiple devices consistent. They share a brand and can be used together, but have independent credentials, settings and encrypted repositories.

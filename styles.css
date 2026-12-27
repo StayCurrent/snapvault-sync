@@ -503,6 +503,17 @@
 .snapvault-sync-recovery-card .setting-item { padding: 8px 0 0; border: 0; }
 .snapvault-sync-recovery-card .setting-item-control { flex-wrap: wrap; gap: 6px; }
 
+/* 1.0.22：顶部分工提示、配置说明层级与多行连接分享输入。 */
+.snapvault-sync-family-hint { margin: 5px 0 0; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.5; overflow-wrap: anywhere; }
+.snapvault-sync-view .snapvault-sync-setup-hint { margin: 0 0 10px; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.5; }
+.snapvault-sync-transfer-paste { margin: 10px 0 2px; padding: 10px 11px 8px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: rgba(217, 119, 6, 0.035); }
+.snapvault-sync-transfer-paste-label { display: block; margin: 0 0 6px; color: var(--text-normal); font-size: var(--font-ui-small); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.snapvault-sync-transfer-paste-input { display: block; width: 100%; min-height: 96px; box-sizing: border-box; padding: 8px 10px; resize: vertical; font-family: var(--font-monospace); font-size: var(--font-ui-smaller); line-height: 1.5; overflow-wrap: anywhere; }
+.snapvault-sync-transfer-paste .setting-item { padding: 7px 0 0; border: 0; }
+.snapvault-sync-transfer-paste .setting-item-info { display: none; }
+.snapvault-sync-transfer-paste .setting-item-control { justify-content: flex-end; }
+@media (max-width: 720px) { .snapvault-sync-transfer-paste { padding: 9px 9px 7px; } .snapvault-sync-transfer-paste-input { min-height: 104px; } }
+
 /* 移动端自适应：操作区不再被挤压成左右两列，设备行放宽排版；配置项去掉横线框。 */
 .snapvault-sync-config > .setting-item { border-bottom: 0 !important; }
 @media (max-width: 720px) {
@@ -577,12 +588,12 @@
 .snapvault-sync-view .snapvault-sync-title-line .snapvault-sync-source-badge { padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(217,119,6,.3); background: rgba(245,158,11,.08); color: #92400e; font-size: 11px; font-weight: 650; line-height: 1.45; white-space: nowrap; }
 .theme-dark .snapvault-sync-view .snapvault-sync-title-line .snapvault-sync-source-badge { color: #fbbf24; border-color: rgba(245,158,11,.35); background: rgba(245,158,11,.12); }
 @media (max-width: 900px) {
-  .snapvault-sync-source-select-group { flex: 1 1 100%; width: 100%; min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .snapvault-sync-source-select-group { flex: 1 1 100%; width: 100%; min-width: 0; max-width: 100%; flex-wrap: nowrap; }
   .snapvault-sync-source-select-group .snapvault-sync-source-select { flex: 1 1 190px; width: auto; min-width: 0; max-width: 100%; margin-left: 0; }
 }
 @media (max-width: 420px) {
-  .snapvault-sync-source-select-group { align-items: stretch; }
-  .snapvault-sync-source-select-group .snapvault-sync-source-select { flex-basis: 100%; width: 100%; }
+  .snapvault-sync-source-select-group { align-items: center; }
+  .snapvault-sync-source-select-group .snapvault-sync-source-select { flex: 1 1 0; width: auto; min-width: 0; }
 }
 
 /* 1.0.14 community-review compliance: Setting.setHeading() replaces raw h2/h3 elements. */
@@ -905,12 +916,14 @@
 @media (max-width: 680px) {
   .modal:has(.sv-filter-editor) { width:100vw; max-width:100vw; height:100vh; max-height:100vh; margin:0; border-radius:0; }
   .sv-filter-shell { padding:15px 11px 14px; max-height:100vh; }
-  .sv-filter-top { gap:9px; align-items:flex-start; flex-wrap:wrap; padding-bottom:11px; }
-  .sv-filter-top-mark { width:41px; height:41px; flex-basis:41px; border-radius:12px; }
-  .sv-filter-top-copy > strong { font-size:21px; }.sv-filter-top-copy p { font-size:11px; }
-  .sv-filter-local-pill { margin-left:50px; padding:2px 8px; }
+  .sv-filter-top { display:grid; grid-template-columns:41px minmax(0,1fr); column-gap:10px; row-gap:8px; align-items:start; padding:1px 2px 13px; }
+  .sv-filter-top-mark { grid-column:1; grid-row:1; width:41px; height:41px; border-radius:12px; }
+  .sv-filter-top-copy { grid-column:2; grid-row:1; min-width:0; }
+  .sv-filter-top-copy > strong { font-size:21px; line-height:1.3; letter-spacing:0; overflow-wrap:anywhere; }
+  .sv-filter-top-copy p { margin-top:4px; font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
+  .sv-filter-local-pill { grid-column:2; grid-row:2; justify-self:start; margin-left:0; padding:3px 9px; }
   .sv-filter-card { padding:13px 11px; border-radius:14px; }
-  .sv-filter-section-copy > strong { font-size:14px; }.sv-filter-section-copy > p { font-size:10.5px; }
+  .sv-filter-section-copy > strong { font-size:14px; }.sv-filter-section-copy > p { font-size:11.5px; line-height:1.5; }
   .sv-filter-count-pill, .sv-filter-case { position:static; display:inline-block; margin:7px 0 0 41px; }
   .sv-filter-type-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
   .sv-filter-type { padding:8px 7px; }.sv-filter-type-copy strong { font-size:11.5px; }
@@ -921,4 +934,79 @@
   .sv-filter-rule-pattern { order:5; flex-basis:100%; }.sv-filter-rule-hits { margin-left:0; }.sv-filter-rule-valid { margin-left:auto; }
   .sv-filter-builder-label { display:none; }.sv-filter-builder .sv-filter-select { flex:1 1 28%; }.sv-filter-pattern { flex-basis:100%; order:3; }.sv-filter-add { flex:1; order:4; justify-content:center; }
   .sv-filter-aside { display:flex; }.sv-filter-footer { padding:9px; }.sv-filter-footer-actions { width:100%; justify-content:flex-end; }.sv-filter-btn.is-text { margin-right:auto; }
+}
+
+/* 1.0.23：预检弹窗更紧凑；移动端使用小圆角，减少大字号与大图标占用的空间。 */
+.snapvault-sync-preview-modal .modal-title { font-size: 18px; line-height: 1.3; }
+.snapvault-sync-preview-modal .sv-preview-hero { gap: 10px; padding: 11px 12px; }
+.snapvault-sync-preview-modal .sv-preview-hero-icon { flex-basis: 38px; width: 38px; height: 38px; }
+.snapvault-sync-preview-modal .sv-preview-hero-icon svg { width: 20px; height: 20px; }
+.snapvault-sync-preview-modal .sv-preview-hero-copy > strong { font-size: 18px; line-height: 1.3; }
+.snapvault-sync-preview-modal .sv-preview-stat { gap: 6px; padding: 8px 6px; }
+.snapvault-sync-preview-modal .sv-preview-stat-icon svg { width: 15px; height: 15px; }
+.snapvault-sync-preview-modal .sv-preview-stat-copy strong { font-size: 17px; }
+.snapvault-sync-preview-modal .sv-preview-stat-copy span { font-size: 10px; }
+.snapvault-sync-preview-modal .sv-preview-changes .snapvault-sync-setting-heading.snapvault-sync-preview-heading { margin: 10px 0 5px !important; font-size: var(--font-ui-small); }
+.snapvault-sync-preview-modal .sv-preview-empty { padding: 14px; }
+.snapvault-sync-preview-modal .sv-preview-empty-icon svg { width: 16px; height: 16px; }
+@media (max-width: 720px) {
+  .modal.snapvault-sync-preview-modal,
+  .modal.snapvault-sync-preview-modal .modal-content,
+  .snapvault-sync-preview-modal .sv-preview-hero,
+  .snapvault-sync-preview-modal .sv-preview-stat,
+  .snapvault-sync-preview-modal .sv-preview-alert,
+  .snapvault-sync-preview-modal .sv-preview-action-list,
+  .snapvault-sync-preview-modal .sv-preview-empty { border-radius: 2px; }
+  .snapvault-sync-preview-modal .sv-preview-hero-icon,
+  .snapvault-sync-preview-modal .sv-preview-kind { border-radius: 2px; }
+  .snapvault-sync-preview-modal .sv-preview-tag { border-radius: 3px; }
+  .snapvault-sync-preview-modal .modal-title { font-size: 16px; line-height: 1.3; }
+  .snapvault-sync-preview-modal .modal-content > p { margin: 7px 0 3px; font-size: 12px; line-height: 1.45; }
+  .snapvault-sync-preview-modal .sv-preview-hero { gap: 8px; margin: 4px 0 8px; padding: 8px 9px; }
+  .snapvault-sync-preview-modal .sv-preview-hero-icon { flex-basis: 32px; width: 32px; height: 32px; }
+  .snapvault-sync-preview-modal .sv-preview-hero-icon svg { width: 17px; height: 17px; }
+  .snapvault-sync-preview-modal .sv-preview-kicker { font-size: 10.5px; }
+  .snapvault-sync-preview-modal .sv-preview-hero-copy > strong { font-size: 16px; line-height: 1.28; }
+  .snapvault-sync-preview-modal .sv-preview-lead { margin-top: 2px; font-size: 11.5px; line-height: 1.4; }
+  .snapvault-sync-preview-modal .sv-preview-stats { gap: 6px; margin: 8px 0 9px; }
+  .snapvault-sync-preview-modal .sv-preview-stat { gap: 5px; padding: 6px 5px; }
+  .snapvault-sync-preview-modal .sv-preview-stat-icon svg { width: 14px; height: 14px; }
+  .snapvault-sync-preview-modal .sv-preview-stat-copy strong { font-size: 16px; }
+  .snapvault-sync-preview-modal .sv-preview-stat-copy span { margin-top: 1px; font-size: 10px; line-height: 1.25; }
+  .snapvault-sync-preview-modal .sv-preview-alert { padding: 8px 9px; }
+  .snapvault-sync-preview-modal .sv-preview-alert-rich { gap: 7px; }
+  .snapvault-sync-preview-modal .sv-preview-alert-icon svg { width: 16px; height: 16px; }
+  .snapvault-sync-preview-modal .sv-preview-alert > strong { font-size: 13px; }
+  .snapvault-sync-preview-modal .sv-preview-alert p,
+  .snapvault-sync-preview-modal .sv-preview-action-row { font-size: 11.5px; line-height: 1.45; }
+  .snapvault-sync-preview-modal .sv-preview-action-item { gap: 6px; padding: 7px 8px; font-size: 11.5px; }
+  .snapvault-sync-preview-modal .sv-preview-kind { min-width: 48px; gap: 3px; padding: 2px 5px; font-size: 9.5px; }
+  .snapvault-sync-preview-modal .sv-preview-kind svg { width: 11px; height: 11px; }
+  .snapvault-sync-preview-modal .sv-preview-tag { padding: 1px 5px; font-size: 9.5px; }
+  .snapvault-sync-preview-modal .sv-preview-action-meta { font-size: 10px; line-height: 1.4; }
+  .snapvault-sync-preview-modal .sv-preview-empty { gap: 6px; padding: 10px; font-size: 11.5px; line-height: 1.4; }
+  .snapvault-sync-preview-modal .sv-preview-empty-icon svg { width: 15px; height: 15px; }
+  .snapvault-sync-preview-modal .sv-preview-changes .snapvault-sync-setting-heading.snapvault-sync-preview-heading { margin: 8px 0 4px !important; font-size: 12.5px; }
+}
+
+/* 1.0.24：冲突中心、确认与合并共用一个弹窗；底部固定操作，避免多层关闭按钮叠加。 */
+.modal.snapvault-sync-conflict-modal { width: min(860px, 94vw); max-width: 94vw; }
+.sv-conflict-confirm-paths { margin: 10px 0 12px; padding: 10px 12px; border: 1px solid var(--background-modifier-border); border-radius: 10px; background: var(--background-secondary); }
+.sv-conflict-confirm-path { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.45; }
+.sv-conflict-confirm-path strong { min-width: 0; color: var(--text-normal); font-weight: 600; overflow-wrap: anywhere; }
+.sv-conflict-footer, .sv-conflict-detail-actions { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding: 10px 0 2px; border-top: 1px solid var(--background-modifier-border); background: var(--background-primary); }
+.sv-conflict-footer button, .sv-conflict-detail-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 6px 14px; border-radius: 9px; }
+.sv-conflict-footer button svg, .sv-conflict-detail-actions button svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.sv-conflict-footer-close, .sv-conflict-detail-close, .sv-conflict-merge .sv-merge-cancel { background: var(--background-secondary); border: 1px solid var(--background-modifier-border); color: var(--text-muted); }
+.sv-conflict-detail-actions .sv-conflict-detail-apply, .sv-conflict-merge .sv-merge-save { color: #fff; background: linear-gradient(135deg, #e79518, #c45d05); border-color: #c45d05; font-weight: 700; }
+.sv-conflict-confirm .sv-conflict-detail-actions { margin-top: 14px; }
+.sv-conflict-merge .sv-merge-actions { margin-top: 4px; padding: 10px 0 2px; }
+.sv-conflict-merge .sv-merge-save-hint { flex: 1 1 180px; }
+@media (max-width: 720px) {
+  .modal.snapvault-sync-conflict-modal .modal-content { max-height: 90vh; overflow-y: auto; overscroll-behavior: contain; }
+  .sv-conflict-merge .sv-merge-panel .sv-merge-text { min-height: 112px; }
+  .sv-conflict-merge .sv-merge-panel:last-child .sv-merge-text { min-height: 150px; }
+  .sv-conflict-footer, .sv-conflict-detail-actions { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .sv-conflict-footer button, .sv-conflict-detail-actions button { flex: 1 1 auto; }
+  .sv-conflict-merge .sv-merge-save-hint { flex-basis: 100%; order: -1; font-size: 11px; }
 }

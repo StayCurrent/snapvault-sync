@@ -32,7 +32,7 @@
     <rect x="632" y="138" width="226" height="178" rx="22" fill="url(#amber)"/>
     <text x="658" y="176" font-size="14" font-weight="700" fill="#fffbeb" font-family="Segoe UI,Microsoft YaHei,sans-serif">② 中转存储（只能看到密文）</text>
     <text x="658" y="215" font-size="21" font-weight="700" fill="#fff" font-family="Segoe UI,Microsoft YaHei,sans-serif">本地 / NAS 文件夹</text>
-    <text x="658" y="244" font-size="16" fill="#fff7ed" font-family="Segoe UI,Microsoft YaHei,sans-serif">或 阿里云 OSS</text>
+    <text x="658" y="244" font-size="15" fill="#fff7ed" font-family="Segoe UI,Microsoft YaHei,sans-serif">或 OSS / S3 兼容存储</text>
     <text x="658" y="279" font-size="13" fill="#fef3c7" font-family="Segoe UI,Microsoft YaHei,sans-serif">密文对象 · 加密索引 · 设备记录</text>
   </g>
   <line x1="864" y1="226" x2="930" y2="226" stroke="#b45309" stroke-width="3" marker-end="url(#arrow)"/>

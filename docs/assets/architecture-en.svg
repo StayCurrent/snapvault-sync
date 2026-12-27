@@ -32,7 +32,7 @@
     <rect x="632" y="138" width="226" height="178" rx="22" fill="url(#amber)"/>
     <text x="658" y="176" font-size="14" font-weight="700" fill="#fffbeb" font-family="Segoe UI,Segoe UI,sans-serif">② Transport storage (ciphertext only)</text>
     <text x="658" y="215" font-size="21" font-weight="700" fill="#fff" font-family="Segoe UI,Segoe UI,sans-serif">Local / NAS folder</text>
-    <text x="658" y="244" font-size="16" fill="#fff7ed" font-family="Segoe UI,Segoe UI,sans-serif">or Alibaba Cloud OSS</text>
+    <text x="658" y="244" font-size="12.5" fill="#fff7ed" font-family="Segoe UI,Segoe UI,sans-serif">or OSS / S3-compatible storage</text>
     <text x="658" y="279" font-size="13" fill="#fef3c7" font-family="Segoe UI,Segoe UI,sans-serif">Encrypted objects · index · devices</text>
   </g>
   <line x1="864" y1="226" x2="930" y2="226" stroke="#b45309" stroke-width="3" marker-end="url(#arrow)"/>

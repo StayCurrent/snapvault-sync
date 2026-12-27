@@ -1,8 +1,10 @@
 import type { SyncBaseline } from "../core/sync-plan";
 import type { SyncHistoryEntry } from "../core/sync-history";
 import { normalizeSyncFilterSettings, type SyncFilterSettings } from "../core/sync-filter";
+import { readCloudConnection, type CloudConnection } from "../core/cloud-connection";
 
-export interface MobileOssConnection { region: string; bucket: string; prefix: string; endpoint?: string; }
+/** Legacy name kept for storage/API compatibility; the cloud slot may hold OSS or S3. */
+export type MobileOssConnection = CloudConnection;
 /** 移动端非敏感持久状态；不含同步码、AccessKey Secret、数据库密钥或文件内容。 */
 export interface MobileStoredState {
   version: 1;
@@ -37,7 +39,7 @@ export class MobileStateStore {
       const raw = this.storage.getItem(this.key()); if (!raw) return defaults;
       const value = JSON.parse(raw) as Partial<MobileStoredState>;
       if (value.version !== 1 || typeof value.deviceId !== "string" || typeof value.deviceName !== "string") return defaults;
-      const oss = value.oss && typeof value.oss.bucket === "string" && typeof value.oss.region === "string" && typeof value.oss.prefix === "string" ? { region: value.oss.region, bucket: value.oss.bucket, prefix: value.oss.prefix, ...(typeof value.oss.endpoint === "string" ? { endpoint: value.oss.endpoint } : {}) } : undefined;
+      const oss = readCloudConnection(value.oss);
       const baseline = value.baseline && value.baseline.entries && typeof value.baseline.entries === "object" ? { entries: value.baseline.entries } : defaults.baseline;
       const language = value.language === "zh" || value.language === "en" ? value.language : "auto";
       const history = Array.isArray(value.history) ? value.history.filter((entry): entry is SyncHistoryEntry => !!entry && typeof entry === "object" && typeof entry.at === "string" && typeof entry.deviceName === "string" && (entry.status === "success" || entry.status === "failed" || entry.status === "cancelled") && (entry.strategy === "bidirectional" || entry.strategy === "local-to-remote" || entry.strategy === "remote-to-local")) : undefined;

@@ -7,8 +7,8 @@
     "noEmit": true,
     "skipLibCheck": true,
     "types": ["node"],
-    "typeRoots": ["../snapvault-backup/node_modules/@types"],
-    "paths": { "obsidian": ["../snapvault-backup/node_modules/obsidian"] }
+    "typeRoots": ["./node_modules/@types"],
+    "paths": { "obsidian": ["./node_modules/obsidian"] }
   },
   "include": ["src/**/*.ts"]
 }
