@@ -2,6 +2,7 @@ import type { OssEncryptedRepository } from "./oss-encrypted-repo";
 import type { MobileVaultBackend } from "../platform/mobile-vault";
 import { scanMobileVault } from "../platform/mobile-vault";
 import { planSync, type SyncBaseline, type SyncEntry, type SyncPlan, type SyncStrategy } from "./sync-plan";
+import { filterSyncEntries } from "./sync-scope";
 
 export interface MobileOssPreviewInput {
   backend: MobileVaultBackend;
@@ -10,6 +11,8 @@ export interface MobileOssPreviewInput {
   deviceId: string;
   strategy: SyncStrategy;
   baseline: SyncBaseline;
+  /** Opt-in safe .obsidian subset. Defaults to off. */
+  includeConfig?: boolean;
   signal?: AbortSignal;
   now?: Date;
 }
@@ -27,9 +30,11 @@ export interface MobileOssPreview {
  */
 export async function previewMobileOssSync(input: MobileOssPreviewInput): Promise<MobileOssPreview> {
   input.signal?.throwIfAborted();
-  const scanned = await scanMobileVault(input.backend, input.signal);
+  const includeConfig = input.includeConfig === true;
+  const scanned = await scanMobileVault(input.backend, input.signal, includeConfig);
   const local: SyncEntry[] = scanned.map(({ path, hash, size, objectDigest }) => ({ path, hash, size, ...(objectDigest ? { objectDigest } : {}) }));
   const head = await input.repo.readMainHead(input.key);
-  const remote = head?.entries ?? [];
-  return { plan: planSync(input.strategy, local, remote, input.baseline), local, remote, generation: head?.generation ?? 0 };
+  const remote = filterSyncEntries(head?.entries ?? [], includeConfig);
+  const baseline: SyncBaseline = { entries: Object.fromEntries(filterSyncEntries(Object.entries(input.baseline.entries).map(([path, value]) => ({ path, ...value })), includeConfig).map(({ path, ...value }) => [path, value])) };
+  return { plan: planSync(input.strategy, local, remote, baseline), local, remote, generation: head?.generation ?? 0 };
 }

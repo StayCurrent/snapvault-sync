@@ -9,6 +9,7 @@ import { scanSyncVault, type ScannedSyncFile } from "./vault-fs";
 import { TransferScheduler } from "./transfer-scheduler";
 import { userError } from "../i18n/errors";
 import type { SyncProgress } from "./sync-progress";
+import { filterSyncEntries, isSyncCandidatePath } from "./sync-scope";
 
 /** 本地同步预检结果；真正执行前必须再次读取，若远端已变化则拒绝提交。 */
 export interface LocalSyncPreview {
@@ -24,6 +25,8 @@ export interface LocalSyncInput {
   deviceId: string;
   strategy: SyncStrategy;
   baseline: SyncBaseline;
+  /** Opt-in safe .obsidian subset. Defaults to off, preserving legacy behavior. */
+  includeConfig?: boolean;
   now?: Date;
   signal?: AbortSignal;
   /** 提交前复核设备仍在授权列表；被踢下线时抛错并触发事务回滚。 */
@@ -70,10 +73,12 @@ export function conflictCopyPath(original: string, now: Date, deviceId: string, 
 
 export async function previewLocalSync(input: LocalSyncInput): Promise<LocalSyncPreview> {
   input.signal?.throwIfAborted();
-  const local = await scanSyncVault(input.vaultRoot, input.signal);
+  const includeConfig = input.includeConfig === true;
+  const local = await scanSyncVault(input.vaultRoot, input.signal, includeConfig);
   const head = await input.repo.readMainHead(input.key);
-  const remote = head?.entries ?? [];
-  return { plan: planSync(input.strategy, stripLocal(local), remote, input.baseline), local, remote, head };
+  const remote = filterSyncEntries(head?.entries ?? [], includeConfig);
+  const baseline: SyncBaseline = { entries: Object.fromEntries(filterSyncEntries(Object.entries(input.baseline.entries).map(([path, value]) => ({ path, ...value })), includeConfig).map(({ path, ...value }) => [path, value])) };
+  return { plan: planSync(input.strategy, stripLocal(local), remote, baseline), local, remote, head };
 }
 
 /**
@@ -92,9 +97,11 @@ export async function executeLocalSync(input: LocalSyncInput): Promise<LocalSync
   const localMap = new Map(preview.local.map((entry) => [entry.path, entry]));
   const remoteMap = byPath(preview.remote);
   const desiredLocal = new Map<string, ScannedSyncFile>(preview.local.map((entry) => [entry.path, entry]));
-  const desiredRemote = byPath(preview.remote);
+  // Config entries are dormant while the option is off: preserve them in the new head but never plan them.
+  const includeConfig = input.includeConfig === true;
+  const desiredRemote = byPath([...preview.remote, ...(head?.entries ?? []).filter((entry) => !isSyncCandidatePath(entry.path, includeConfig))]);
   const tombstones: Record<string, SyncTombstone> = { ...(head?.tombstones ?? {}) };
-  const tx = new LocalSyncTransaction(input.vaultRoot, input.signal, input.recycleOriginal);
+  const tx = new LocalSyncTransaction(input.vaultRoot, input.signal, input.recycleOriginal, includeConfig);
   const conflictCopies: string[] = [];
   const recovered = new Set<string>();
 

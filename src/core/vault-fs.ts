@@ -3,19 +3,14 @@ import path from "node:path";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { toHex } from "./sync-code";
 import type { SyncEntry } from "./sync-plan";
+import { CONFIG_FOLDER, isSyncCandidatePath } from "./sync-scope";
+export { isSyncCandidatePath } from "./sync-scope";
 
 export type SyncFileKind = "note" | "attachment";
 const NOTE_EXTENSIONS = new Set([".md", ".canvas"]);
 
 export function classifySyncFile(relativePath: string): SyncFileKind {
   return NOTE_EXTENSIONS.has(path.posix.extname(relativePath).toLowerCase()) ? "note" : "attachment";
-}
-
-/** All sync candidates are ordinary vault files. Configuration, caches and hidden entries are excluded. */
-export function isSyncCandidatePath(relativePath: string): boolean {
-  if (!relativePath || relativePath.includes("\\") || relativePath.startsWith("/") || relativePath.endsWith("/")) return false;
-  const parts = relativePath.split("/");
-  return parts.every((part) => part !== "" && part !== "." && part !== ".." && !part.startsWith("."));
 }
 
 export interface ScannedSyncFile extends SyncEntry {
@@ -34,7 +29,7 @@ export async function hashFileBytes(root: string, relativePath: string, signal?:
  * Desktop-only scanner for notes and attachments. It never follows symlinks
  * and skips every dot-prefixed file/directory (including .obsidian/.trash/.git).
  */
-export async function scanSyncVault(root: string, signal?: AbortSignal): Promise<ScannedSyncFile[]> {
+export async function scanSyncVault(root: string, signal?: AbortSignal, includeConfig = false): Promise<ScannedSyncFile[]> {
   const output: ScannedSyncFile[] = [];
   async function walk(directory: string, relativeDir: string): Promise<void> {
     signal?.throwIfAborted();
@@ -42,13 +37,15 @@ export async function scanSyncVault(root: string, signal?: AbortSignal): Promise
     entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     for (const entry of entries) {
       signal?.throwIfAborted();
-      if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink()) continue;
       const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
       const absolute = path.join(directory, entry.name);
       if (entry.isDirectory()) {
+        if (entry.name.startsWith(".") && !(includeConfig && relativeDir === "" && entry.name === CONFIG_FOLDER)) continue;
+        if (includeConfig && relativeDir === CONFIG_FOLDER && ["plugins", "cache", "workspaces"].includes(entry.name)) continue;
         await walk(absolute, relative);
       } else if (entry.isFile()) {
-        if (!isSyncCandidatePath(relative)) continue;
+        if (!isSyncCandidatePath(relative, includeConfig)) continue;
         const [data, stat] = await Promise.all([fs.readFile(absolute, { signal }), fs.stat(absolute)]);
         output.push({ path: relative, hash: toHex(sha256(new Uint8Array(data))), size: data.byteLength, mtimeMs: stat.mtimeMs, kind: classifySyncFile(relative) });
       }

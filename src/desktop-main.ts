@@ -17,10 +17,13 @@ import { ObsidianMobileVaultBackend } from "./platform/obsidian-mobile-backend";
 import { localizeSyncDom, resolveSyncLanguage, setSyncLanguage } from "./i18n";
 import { HostPairingModal, mountMobileSync, type MobileSyncController } from "./ui/mobile-sync-app";
 import { LocalPairingStore } from "./core/local-pairing-store";
+import { nextBaselineEntries } from "./core/sync-scope";
 import { consumePairing, createPairingOffer, receivePairingKey, requestPairing, type HostPairingSession } from "./core/pairing";
 import { formatSyncProgress } from "./ui/sync-progress-format";
 import { renderDeviceDisclosure } from "./ui/device-disclosure";
 import { SyncCodeModal } from "./ui/sync-code-qr";
+import { createSectionHeading } from "./ui/section-heading";
+import { decorateSyncSettingsNav } from "./ui/sync-nav-icon";
 import { SyncResultModal } from "./ui/sync-result-modal";
 import { renderSyncHero } from "./ui/sync-hero";
 import { CacheCleanupModal } from "./ui/cache-cleanup-modal";
@@ -156,7 +159,7 @@ export default class SnapVaultSyncPlugin extends Plugin {
     while (!joined) {
       signal?.throwIfAborted(); if (Date.now() > deadline) throw new Error(msg("pairing.timeout"));
       for (const request of pending.requests) { const offer = pending.offers.find((item) => item.sid === request.sid); if (!offer) continue; try { const key = await receivePairingKey(store, pending.secretKey, offer, request.rid); joined = { key, vaultId: offer.vaultId, sid: offer.sid }; break; } catch { /* waiting for approval or atomic response write */ } }
-      if (!joined) await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!joined) await new Promise((resolve) => window.setTimeout(resolve, 500));
     }
     const repo = new EncryptedLocalRepository(path.resolve(root), joined.vaultId); const device = { ...buildDeviceInfo({ deviceId: this.data.deviceId, name: this.data.preferences.deviceName, platform: "desktop", appVersion: this.manifest.version }), pendingActivation: true };
     this.app.secretStorage.setSecret(CODE_SECRET, ""); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, toBase64(joined.key)); this.data.localVaultId = joined.vaultId; this.data.targetRoot = path.resolve(root); this.data.baseline = { entries: {} }; this.data.lastSuccessAt = undefined; this.data.history = []; await this.save();
@@ -165,7 +168,7 @@ export default class SnapVaultSyncPlugin extends Plugin {
   }
   async preview(strategy: SyncStrategy): Promise<LocalSyncPreview> {
     const { key, repo } = await this.unlock();
-    return previewLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline });
+    return previewLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, includeConfig: this.data.preferences.syncConfigFolder === true });
   }
   async listDevices(): Promise<Array<{ deviceId: string; name: string; platform: "desktop" | "mobile"; joinedAt: string; lastSeenAt: string }>> { const { key, repo } = await this.unlock(); return (await repo.listDevices(key)).filter((device) => device.pendingActivation !== true && !device.revokedAt).map((device) => device.deviceId === this.data.deviceId ? { ...device, name: this.data.preferences.deviceName } : device); }
   async disconnectLocal(): Promise<void> { this.app.secretStorage.setSecret(CODE_SECRET, ""); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, ""); this.data.targetRoot = ""; delete this.data.localVaultId; this.data.baseline = { entries: {} }; delete this.data.lastSuccessAt; this.data.history = []; await this.save(); }
@@ -187,11 +190,11 @@ export default class SnapVaultSyncPlugin extends Plugin {
       const { key, repo } = await this.unlock();
       const guard = async (): Promise<void> => { const devices = await repo.listDevices(key); if (!devices.some((item) => item.deviceId === this.data.deviceId)) { revoked = true; controller.abort(); throw new Error(msg("device.revoked")); } };
       watchdog = window.setInterval(() => { if (checking) return; checking = true; void guard().catch(() => {}).finally(() => { checking = false; }); }, 1200);
-      const result = await executeLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, signal: controller.signal, assertCommitAllowed: guard, onProgress: (value) => { updateProgress(value); updateLiveSyncProgress(value); },
+      const result = await executeLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, includeConfig: this.data.preferences.syncConfigFolder === true, signal: controller.signal, assertCommitAllowed: guard, onProgress: (value) => { updateProgress(value); updateLiveSyncProgress(value); },
         recycleOriginal: async (relativePath) => { const file = this.app.vault.getAbstractFileByPath(relativePath); if (file instanceof TFile) await this.app.vault.trash(file, true); } });
       completed = true;
       const now = new Date();
-      this.data.baseline = { entries: Object.fromEntries(result.manifest.entries.map((entry) => [entry.path, { hash: entry.hash, size: entry.size }])) };
+      this.data.baseline = { entries: nextBaselineEntries(this.data.baseline.entries, result.manifest.entries, this.data.preferences.syncConfigFolder === true) };
       this.data.history = appendSyncHistory(this.data.history, { at: now.toISOString(), strategy, status: "success", deviceName: this.data.preferences.deviceName, upload: result.plan.counts.upload, download: result.plan.counts.download, deletedLocal: result.plan.counts["delete-local"], deletedRemote: result.plan.counts["delete-remote"], conflicts: result.conflictCopies.length });
       this.data.lastSuccessAt = now.toISOString(); await this.save();
       try { await guard(); const existing = (await repo.listDevices(key)).find((item) => item.deviceId === this.data.deviceId); if (existing) await repo.putDevice(key, { ...existing, name: this.data.preferences.deviceName, lastSeenAt: now.toISOString(), appVersion: this.manifest.version, activatedAt: existing.activatedAt ?? now.toISOString(), pendingActivation: false }); } catch { /* main head is already committed; presence refresh is best-effort */ }
@@ -273,6 +276,7 @@ class SyncHomeTab extends PluginSettingTab {
     for (const item of options) { const button = bar.createEl("button", { cls: `snapvault-sync-source-option${active === item.id ? " is-active" : ""}` }); button.setAttribute("aria-pressed", String(active === item.id)); const textWrap = button.createDiv({ cls: "snapvault-sync-source-copy" }); textWrap.createEl("strong", { text: item.title }); textWrap.createDiv({ cls: "snapvault-sync-source-desc", text: item.desc }); button.createSpan({ cls: `snapvault-sync-source-state${item.configured ? " is-configured" : ""}`, text: msg(item.configured ? "source.configured" : "source.notConfigured") }); button.onclick = async () => { if (active === item.id) return; this.plugin.data.activeSource = item.id; await this.plugin.save(); this.display(); }; }
   }
   display(): void {
+    decorateSyncSettingsNav(this.containerEl.ownerDocument);
     const { containerEl } = this; containerEl.empty(); containerEl.addClass("snapvault-sync-view");
     const source = this.activeSource();
     const globalLanguage = this.plugin.data.preferences.language === "zh" || this.plugin.data.preferences.language === "en" ? this.plugin.data.preferences.language : "auto";
@@ -293,16 +297,17 @@ class SyncHomeTab extends PluginSettingTab {
   private async render(): Promise<void> {
     this.root.empty();
     const intro = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-intro" });
-    const brandRow = intro.createDiv({ cls: "snapvault-sync-brand-row" }); brandRow.createDiv({ cls: "snapvault-sync-brand-mark", text: "↻" }); const brandCopy = brandRow.createDiv({ cls: "snapvault-sync-brand-copy" }); const titleLine = brandCopy.createDiv({ cls: "snapvault-sync-title-line" }); titleLine.createEl("h2", { text: "SnapVault Sync" }); titleLine.createDiv({ cls: "snapvault-sync-version", text: msg("hero.version", { version: this.plugin.manifest.version }) }); titleLine.createDiv({ cls: "snapvault-sync-source-badge", text: msg(this.activeSource() === "oss" ? "source.oss" : "source.local") }); brandCopy.createEl("p", { cls: "snapvault-sync-product-intro", text: msg("hero.productIntro") });
+    const brandRow = intro.createDiv({ cls: "snapvault-sync-brand-row" }); brandRow.createDiv({ cls: "snapvault-sync-brand-mark", text: "↻" }); const brandCopy = brandRow.createDiv({ cls: "snapvault-sync-brand-copy" }); const titleLine = brandCopy.createDiv({ cls: "snapvault-sync-title-line" }); createSectionHeading(titleLine, "SnapVault Sync", "snapvault-sync-brand-heading"); titleLine.createDiv({ cls: "snapvault-sync-version", text: msg("hero.version", { version: this.plugin.manifest.version }) }); titleLine.createDiv({ cls: "snapvault-sync-source-badge", text: msg(this.activeSource() === "oss" ? "source.oss" : "source.local") }); brandCopy.createEl("p", { cls: "snapvault-sync-product-intro", text: msg("hero.productIntro") });
     const connected = this.plugin.hasLocalLibrary;
     if (!connected) { this.renderSetup(); return; } const authLoader = this.root.createDiv({ cls: "snapvault-sync-page-loading" }); authLoader.createDiv({ cls: "snapvault-sync-page-loading-label", text: msg("page.checkingAccess") }); authLoader.createDiv({ cls: "snapvault-sync-page-loading-track" }).createDiv({ cls: "snapvault-sync-page-loading-bar" }); const authorized = await this.plugin.checkLocalAuthorization(); authLoader.remove(); if (!authorized) { this.renderLocalRevoked(); return; }
-    const status = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status" }); status.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.status") });
+    const status = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status" }); createSectionHeading(status, msg("zone.status"), "snapvault-sync-zone-title");
     renderSyncHero(status, { target: msg("hero.local"), targetDetail: msg("runtime.auto24", { p0: this.plugin.data.targetRoot }), deviceName: this.plugin.data.preferences.deviceName, lastSuccessAt: this.plugin.data.lastSuccessAt });
     mountInlineSyncProgress(status);
-    const actionArea = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); actionArea.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.action") });
+    const actionArea = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); createSectionHeading(actionArea, msg("zone.action"), "snapvault-sync-zone-title");
     renderOperationPanel(actionArea, { strategy: this.plugin.data.preferences.strategy, onStrategy: async (next) => { this.plugin.data.preferences.strategy = next; await this.plugin.save(); }, onSync: () => { void this.triggerSync(); } });
-    const config = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-config" }); config.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.config") });
+    const config = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-config" }); createSectionHeading(config, msg("zone.config"), "snapvault-sync-zone-title");
     new Setting(config).addButton((b) => b.setButtonText(msg("runtime.auto121")).setWarning().onClick(async () => { await this.plugin.disconnectLocal(); this.display(); }));
+    new Setting(config).setName(msg("configSync.label")).setDesc(msg("configSync.desc")).addToggle((t) => t.setValue(this.plugin.data.preferences.syncConfigFolder === true).onChange(async (v) => { this.plugin.data.preferences.syncConfigFolder = v; await this.plugin.save(); }));
     new Setting(config).setName(msg("runtime.auto55")).setDesc(msg("runtime.auto56")).addToggle((t) => t.setValue(this.plugin.data.preferences.confirmBeforeEverySync).onChange(async (v) => { this.plugin.data.preferences.confirmBeforeEverySync = v; await this.plugin.save(); }));
     new Setting(config).setName(msg("runtime.auto57")).setDesc(msg("runtime.auto58")).addButton((b) => b.setButtonText(msg("runtime.auto59")).onClick(() => { new RecoveryModal(this.plugin).open(); }));
     new Setting(config).setName(msg("history.open")).setDesc(msg("history.desc")).addButton((b) => b.setButtonText(msg("history.open")).onClick(() => { new SyncHistoryModal(this.app, this.plugin.data.history ?? []).open(); }));
@@ -312,17 +317,17 @@ class SyncHomeTab extends PluginSettingTab {
   }
   private async triggerSync(): Promise<void> { try { showLiveSyncMessage(msg("sync.checking")); if (this.plugin.data.preferences.confirmBeforeEverySync) { await this.showPreview(this.plugin.data.preferences.strategy); showLiveSyncMessage(""); } else { const p = await this.plugin.preview(this.plugin.data.preferences.strategy); if (p.plan.actions.length === 0) { showLiveSyncMessage(msg("sync.upToDate")); showSyncNotice(msg("runtime.auto26"), 6000); } else await this.run(this.plugin.data.preferences.strategy, false); } } catch (error) { const text = error instanceof Error ? error.message : String(error); if (text === msg("device.revoked")) { showLiveSyncMessage(""); this.display(); return; } showLiveSyncMessage(text, "error"); showSyncNotice(text, 9000); } }
   private renderSetup(): void {
-    this.root.createEl("h3", { text: msg("local.setupTitle") });
+    createSectionHeading(this.root, msg("local.setupTitle"), "snapvault-sync-plain-heading");
     let target = "";
     new Setting(this.root).setName(msg("local.repositoryPath")).setDesc(msg("local.repositoryPathDesc")).addText((t) => t.setPlaceholder(msg("runtime.auto27")).onChange((v) => { target = v.trim(); }));
     new Setting(this.root).setName(msg("local.createTitle")).setDesc(msg("local.createDesc")).addButton((b) => b.setButtonText(msg("runtime.auto67")).setCta().onClick(async () => { try { const code = await this.plugin.createLibrary(target); showSyncNotice(msg("local.createdEmergency", { code }), 0); this.display(); new SyncCodeModal(this.app, code).open(); } catch (error) { this.error(error); } }));
-    this.root.createEl("h3", { text: msg("local.joinTitle") });
+    createSectionHeading(this.root, msg("local.joinTitle"), "snapvault-sync-plain-heading");
     let oneTime = "";
     new Setting(this.root).setName(msg("local.oneTimeLabel")).setDesc(msg("local.oneTimeDesc")).addText((t) => { t.inputEl.inputMode = "numeric"; t.setPlaceholder("000000").onChange((v) => { oneTime = v.replace(/\s/g, "").slice(0, 6); }); }).addButton((b) => b.setButtonText(msg("pairing.joinOneTime")).setCta().onClick(async () => { b.setDisabled(true); const notice = showSyncNotice(msg("local.waitingApproval"), 0); try { await this.plugin.joinLocalOneTime(target, oneTime); notice.hide(); showSyncNotice(msg("pairing.success"), 9000); this.display(); } catch (error) { notice.hide(); b.setDisabled(false); this.error(error); } }));
     const emergency = this.root.createEl("details", { cls: "snapvault-sync-emergency-recovery" }); emergency.createEl("summary", { text: msg("pairing.emergencySummary") }); let recovery = "";
     new Setting(emergency).setName(msg("pairing.recoveryLabel")).addText((t) => t.setPlaceholder("SV-XXXX-…").onChange((v) => { recovery = v; })).addButton((b) => b.setButtonText(msg("pairing.recoveryAction")).onClick(async () => { try { await this.plugin.joinLibrary(target, recovery); showSyncNotice(msg("runtime.auto29")); this.display(); } catch (error) { this.error(error); } }));
   }
-  private renderLocalRevoked(): void { const state = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status is-revoked" }); state.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.status") }); const box = state.createDiv({ cls: "snapvault-sync-revoked-card" }); box.createEl("strong", { text: msg("revoked.title") }); box.createEl("p", { text: msg("local.revokedDesc") }); const action = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); action.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.action") }); let code = ""; new Setting(action).setName(msg("local.oneTimeLabel")).addText((t) => { t.inputEl.inputMode = "numeric"; t.setPlaceholder("000000").onChange((v) => { code = v.replace(/\s/g, "").slice(0, 6); }); }).addButton((b) => b.setButtonText(msg("revoked.rejoin")).setCta().onClick(async () => { b.setDisabled(true); const notice = showSyncNotice(msg("local.waitingApproval"), 0); try { await this.plugin.joinLocalOneTime(this.plugin.data.targetRoot, code); notice.hide(); showSyncNotice(msg("pairing.success"), 9000); this.display(); } catch (error) { notice.hide(); b.setDisabled(false); this.error(error); } })); }
+  private renderLocalRevoked(): void { const state = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status is-revoked" }); createSectionHeading(state, msg("zone.status"), "snapvault-sync-zone-title"); const box = state.createDiv({ cls: "snapvault-sync-revoked-card" }); box.createEl("strong", { text: msg("revoked.title") }); box.createEl("p", { text: msg("local.revokedDesc") }); const action = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); createSectionHeading(action, msg("zone.action"), "snapvault-sync-zone-title"); let code = ""; new Setting(action).setName(msg("local.oneTimeLabel")).addText((t) => { t.inputEl.inputMode = "numeric"; t.setPlaceholder("000000").onChange((v) => { code = v.replace(/\s/g, "").slice(0, 6); }); }).addButton((b) => b.setButtonText(msg("revoked.rejoin")).setCta().onClick(async () => { b.setDisabled(true); const notice = showSyncNotice(msg("local.waitingApproval"), 0); try { await this.plugin.joinLocalOneTime(this.plugin.data.targetRoot, code); notice.hide(); showSyncNotice(msg("pairing.success"), 9000); this.display(); } catch (error) { notice.hide(); b.setDisabled(false); this.error(error); } })); }
   private async showPreview(strategy: SyncStrategy): Promise<void> {
     const loading = showSyncNotice(msg("runtime.auto30"), 0);
     try {
@@ -359,7 +364,7 @@ class MergeListModal extends Modal {
     this.contentEl.createEl("p", { text: msg("runtime.auto78") });
     if (!items.length) { this.contentEl.createEl("p", { text: msg("runtime.auto79") }); return; }
     for (const item of items) {
-      const card = this.contentEl.createDiv({ attr: { style: "border:1px solid var(--background-modifier-border);padding:10px;margin:8px 0;border-radius:8px" } });
+      const card = this.contentEl.createDiv({ cls: "snapvault-sync-recovery-card" });
       card.createEl("strong", { text: item.original }); card.createEl("div", { text: msg("runtime.auto36", { p0: item.copy }) });
       new Setting(card).addButton((b) => b.setButtonText(msg("runtime.auto80")).setCta().onClick(() => { this.close(); new ManualMergeModal(this.plugin, item.original, item.copy).open(); }));
     }
@@ -370,17 +375,17 @@ class MergeListModal extends Modal {
 class ManualMergeModal extends Modal {
   private originalText = ""; private copyText = ""; private editor?: HTMLTextAreaElement;
   constructor(private readonly plugin: SnapVaultSyncPlugin, private readonly original: string, private readonly copy: string) { super(plugin.app); }
-  onOpen(): void { this.contentEl.addClass("snapvault-sync-view"); this.titleEl.setText(msg("runtime.auto81") + this.original); this.contentEl.style.maxWidth = "92vw"; void this.render().then(() => localizeSyncDom(this.contentEl)).catch((error) => this.contentEl.createEl("p", { cls: "sv-danger", text: error instanceof Error ? error.message : String(error) })); }
+  onOpen(): void { this.contentEl.addClass("snapvault-sync-view"); this.titleEl.setText(msg("runtime.auto81") + this.original); this.contentEl.setCssStyles({ maxWidth: "92vw" }); void this.render().then(() => localizeSyncDom(this.contentEl)).catch((error) => this.contentEl.createEl("p", { cls: "sv-danger", text: error instanceof Error ? error.message : String(error) })); }
   private async render(): Promise<void> {
     const original = this.plugin.app.vault.getAbstractFileByPath(this.original); const copy = this.plugin.app.vault.getAbstractFileByPath(this.copy);
     if (!(original instanceof TFile) || !(copy instanceof TFile)) throw new Error(msg("runtime.auto37"));
     this.originalText = await this.plugin.app.vault.read(original); this.copyText = await this.plugin.app.vault.read(copy);
-    const columns = this.contentEl.createDiv({ attr: { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px" } });
+    const columns = this.contentEl.createDiv({ cls: "snapvault-sync-merge-columns" });
     for (const [title, value] of [[msg("runtime.auto82"), this.originalText], [msg("runtime.auto83"), this.copyText]] as const) {
-      const col = columns.createDiv(); col.createEl("strong", { text: title }); col.createEl("textarea", { attr: { readonly: "true", rows: "18", style: "width:100%;font-family:var(--font-monospace);white-space:pre" } }).value = value;
+      const col = columns.createDiv({ cls: "snapvault-sync-merge-column" }); col.createEl("strong", { text: title }); col.createEl("textarea", { cls: "snapvault-sync-merge-text", attr: { readonly: "true", rows: "18" } }).value = value;
     }
-    this.contentEl.createEl("h3", { text: msg("runtime.auto84") });
-    this.editor = this.contentEl.createEl("textarea", { attr: { rows: "20", style: "width:100%;font-family:var(--font-monospace);white-space:pre" } });
+    createSectionHeading(this.contentEl, msg("runtime.auto84"), "snapvault-sync-plain-heading");
+    this.editor = this.contentEl.createEl("textarea", { cls: "snapvault-sync-merge-text", attr: { rows: "20" } });
     this.editor.value = this.originalText; // 以本地版为起点，仍必须由用户检查并明确保存，不做自动合并。
     const bar = new Setting(this.contentEl);
     bar.addButton((b) => b.setButtonText(msg("runtime.auto85")).onClick(() => { if (this.editor) this.editor.value = this.originalText; }))

@@ -33,6 +33,7 @@ The Status area keeps unresolved conflicts visible. **Resolve conflicts** opens 
 - Shared encrypted Recovery keeps overwritten/deleted versions for seven days. Restore to the original path or a new copy. History stores only times, strategy, status and counts.
 - Add devices with a six-digit one-time code: five-minute lifetime, approval on an authorized device, at most three failures. OSS and local/NAS share the same cryptographic pairing protocol.
 - Device management includes one-time codes, removing other devices and manual/automatic refresh. Removed devices return to a reauthorization-only page on the next sync or management action.
+- **Optional configuration sync**, off by default. Enable it in Settings to sync a safe `.obsidian` subset: core settings, CSS snippets, themes and icons. Plugin code/`data.json`, workspaces, caches, secrets and executable files are always excluded.
 - Chinese / English UI, light / dark themes and responsive mobile layout.
 
 ## Quick start
@@ -95,12 +96,13 @@ Codes are short-lived and single-use. The long-term recovery code lives only in 
 - **Recovery**: restore overwritten/deleted old versions. A first upload creates no recovery entry.
 - **Clear cache**: only unreferenced ciphertext from interrupted uploads; never notes, credentials, authorized devices or Recovery.
 - **Disconnect this device**: clears local configuration, keys and baseline; remote ciphertext stays in the repository.
+- **Sync Obsidian configuration (.obsidian)**: opt-in, default unchecked. Only whitelisted core `.json` settings, `snippets/*.css`, `themes/` styles and static assets, and `icons/` SVG/PNG are eligible. `.obsidian/plugins/`, `data.json`, `workspace*.json`, caches, `types.json`, scripts and private data are never included. Takes effect on the next sync. When turned off, remote config entries and the previous config baseline remain dormant — nothing is deleted or overwritten until you opt in again.
 
 ## Security and limits
 
 - The data key is random. The long-term recovery code derives a wrapping key with Argon2id; the recovery code is never uploaded to OSS.
 - OSS credentials stay in Obsidian SecretStorage. Share links never contain AccessKeys or the vault data key.
-- Hidden paths beginning with `.` are excluded by default: `.obsidian`, `.git`, `.trash`, etc.
+- Hidden paths beginning with `.` are excluded by default: `.obsidian`, `.git`, `.trash`, etc. Only after explicitly enabling config sync is the safe `.obsidian` whitelist scanned; plugin code/data, workspaces, caches, secrets, nested hidden paths and executable scripts remain excluded.
 - In 1.x, revocation is cooperative: device records plus checks before sync and management actions. Strong revocation and key rotation are planned for 2.0.
 - Large files are encrypted and transferred whole; chunking/resume is not yet implemented. Back up first and avoid very large attachments in this release.
 - Use only your own vault and a trusted bucket; least-privilege RAM credentials and OSS versioning are recommended.

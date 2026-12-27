@@ -11,6 +11,8 @@ export interface MobileStoredState {
   lastSuccessAt?: string;
   oss?: MobileOssConnection;
   confirmBeforeEverySync: boolean;
+  /** Opt-in safe subset of .obsidian. Old states without the field remain off. */
+  syncConfigFolder?: boolean;
   strategy: "bidirectional" | "local-to-remote" | "remote-to-local";
   /** 界面语言；旧状态没有该字段时跟随自动。 */
   language?: "auto" | "zh" | "en";
@@ -36,7 +38,7 @@ export class MobileStateStore {
       const baseline = value.baseline && value.baseline.entries && typeof value.baseline.entries === "object" ? { entries: value.baseline.entries } : defaults.baseline;
       const language = value.language === "zh" || value.language === "en" ? value.language : "auto";
       const history = Array.isArray(value.history) ? value.history.filter((entry): entry is SyncHistoryEntry => !!entry && typeof entry === "object" && typeof entry.at === "string" && typeof entry.deviceName === "string" && (entry.status === "success" || entry.status === "failed" || entry.status === "cancelled") && (entry.strategy === "bidirectional" || entry.strategy === "local-to-remote" || entry.strategy === "remote-to-local")) : undefined;
-      return { version: 1, deviceId: value.deviceId, deviceName: value.deviceName.slice(0, 80) || defaults.deviceName, baseline, ...(typeof value.lastSuccessAt === "string" ? { lastSuccessAt: value.lastSuccessAt } : {}), ...(oss ? { oss } : {}), confirmBeforeEverySync: value.confirmBeforeEverySync !== false, strategy: value.strategy === "local-to-remote" || value.strategy === "remote-to-local" ? value.strategy : "bidirectional", language, ...(history ? { history } : {}), ...(value.newDevice === true ? { newDevice: true } : {}) };
+      return { version: 1, deviceId: value.deviceId, deviceName: value.deviceName.slice(0, 80) || defaults.deviceName, baseline, ...(typeof value.lastSuccessAt === "string" ? { lastSuccessAt: value.lastSuccessAt } : {}), ...(oss ? { oss } : {}), confirmBeforeEverySync: value.confirmBeforeEverySync !== false, ...(typeof value.syncConfigFolder === "boolean" ? { syncConfigFolder: value.syncConfigFolder === true } : {}), strategy: value.strategy === "local-to-remote" || value.strategy === "remote-to-local" ? value.strategy : "bidirectional", language, ...(history ? { history } : {}), ...(value.newDevice === true ? { newDevice: true } : {}) };
     } catch { return defaults; }
   }
   save(state: MobileStoredState): void { this.storage.setItem(this.key(), JSON.stringify(state)); }

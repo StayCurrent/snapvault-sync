@@ -10,6 +10,7 @@ import { toHex } from "./sync-code";
 import { MobileSyncTransaction } from "./mobile-sync-transaction";
 import { userError } from "../i18n/errors";
 import type { SyncProgress } from "./sync-progress";
+import { filterSyncEntries, isSyncCandidatePath } from "./sync-scope";
 
 export interface MobileOssSyncInput {
   backend: MobileVaultBackend;
@@ -18,6 +19,8 @@ export interface MobileOssSyncInput {
   deviceId: string;
   strategy: SyncStrategy;
   baseline: SyncBaseline;
+  /** Opt-in safe .obsidian subset. Defaults to off. */
+  includeConfig?: boolean;
   signal?: AbortSignal;
   /** 提交前复核设备仍在授权列表；在途被移除则拒绝发布并回滚。 */
   assertCommitAllowed?: () => Promise<void>;
@@ -47,18 +50,22 @@ function conflictPath(original: string, now: Date, deviceId: string, existing: S
  */
 export async function executeMobileOssSync(input: MobileOssSyncInput): Promise<MobileOssSyncResult> {
   const now = input.now ?? new Date(); input.signal?.throwIfAborted();
-  const local = await scanMobileVault(input.backend, input.signal);
+  const includeConfig = input.includeConfig === true;
+  const local = await scanMobileVault(input.backend, input.signal, includeConfig);
   const head = await input.repo.readMainHead(input.key);
-  const remote = head?.entries ?? [];
+  const allRemote = head?.entries ?? [];
+  const remote = filterSyncEntries(allRemote, includeConfig);
   // 手机在每次手动同步开始时清理超过 7 天的共享恢复区项目。
   await input.repo.purgeRecovery(input.key, now);
   const localEntries: SyncEntry[] = local.map(({ objectDigest, ...entry }) => entry);
-  const plan = planSync(input.strategy, localEntries, remote, input.baseline);
+  const baseline: SyncBaseline = { entries: Object.fromEntries(filterSyncEntries(Object.entries(input.baseline.entries).map(([path, value]) => ({ path, ...value })), includeConfig).map(({ path, ...value }) => [path, value])) };
+  const plan = planSync(input.strategy, localEntries, remote, baseline);
   const localMap = new Map(local.map((entry) => [entry.path, entry]));
   const remoteMap = new Map(remote.map((entry) => [entry.path, entry]));
-  const desiredRemote = new Map(remoteMap);
+  // Keep opt-out config entries dormant in the next head; never plan or delete them.
+  const desiredRemote = new Map([...remoteMap.values(), ...allRemote.filter((entry) => !isSyncCandidatePath(entry.path, includeConfig))].map((entry) => [entry.path, entry]));
   const tombstones: Record<string, SyncTombstone> = { ...(head?.tombstones ?? {}) };
-  const transaction = new MobileSyncTransaction(input.backend, input.signal);
+  const transaction = new MobileSyncTransaction(input.backend, input.signal, includeConfig);
   const conflictCopies: string[] = []; const uploaded = new Set<string>(); const downloaded = new Set<string>(); let deletedLocal = 0; let deletedRemote = 0;
   const recover = async (path: string, data: Uint8Array, reason: string): Promise<void> => { await input.repo.putRecovery(input.key, { originalPath: path, reason, deviceId: input.deviceId, data, now }); };
   const uploadTask = async (localEntry: MobileVaultFile, signal?: AbortSignal): Promise<[string, SyncEntry]> => {

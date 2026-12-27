@@ -33,7 +33,7 @@ export class LocalSyncTransaction {
   private readonly transactionDir: string;
   private readonly operations = new Map<string, { kind: "write" | "delete"; data?: Uint8Array }>();
 
-  constructor(private readonly vaultRoot: string, private readonly signal?: AbortSignal, private readonly recycleOriginal?: (relativePath: string) => Promise<void>) {
+  constructor(private readonly vaultRoot: string, private readonly signal?: AbortSignal, private readonly recycleOriginal?: (relativePath: string) => Promise<void>, private readonly includeConfig = false) {
     if (!path.isAbsolute(vaultRoot)) throw userError("path.vaultRootAbsolute");
     this.transactionDir = path.join(vaultRoot, ".snapvault-sync-local", `txn-${Date.now()}-${randomBytes(8).reduce((s, b) => s + b.toString(16).padStart(2, "0"), "")}`);
   }
@@ -51,7 +51,7 @@ export class LocalSyncTransaction {
   }
 
   private assertWritablePath(relativePath: string): void {
-    if (!isSyncCandidatePath(relativePath)) throw userError("path.unsafeDesktop", { path: relativePath });
+    if (!isSyncCandidatePath(relativePath, this.includeConfig)) throw userError("path.unsafeDesktop", { path: relativePath });
     if (relativePath.startsWith(".snapvault-sync-local/")) throw userError("path.transactionArea");
   }
 

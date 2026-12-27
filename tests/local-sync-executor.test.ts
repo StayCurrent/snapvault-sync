@@ -6,6 +6,7 @@ import { EncryptedLocalRepository } from "../src/core/encrypted-local-repo";
 import { executeLocalSync, previewLocalSync, type LocalSyncInput } from "../src/core/local-sync-executor";
 import { EncryptedRecoveryStore } from "../src/core/recovery-store";
 import type { SyncBaseline } from "../src/core/sync-plan";
+import { nextBaselineEntries } from "../src/core/sync-scope";
 
 const vaultId = "0123456789abcdef0123456789abcdef";
 const key = Uint8Array.from({ length: 32 }, (_, index) => (index * 17) & 255);
@@ -127,5 +128,32 @@ describe("本地/NAS 加密同步执行闭环", () => {
     await write(vaultA, "same.md", "unchanged"); const first = await executeLocalSync(base());
     const baseline = baselineOf(first.manifest.entries); const next = await previewLocalSync({ ...base(), baseline });
     expect(next.plan.counts.upload).toBe(0); expect(next.plan.actions).toEqual([]);
+  });
+  it("配置同步默认关闭；显式开启仅同步安全 .obsidian 子集，关闭后远端配置休眠保留并可在再次开启时收敛", async () => {
+    await write(vaultA, "note.md", "body");
+    await write(vaultA, ".obsidian/app.json", "{\"theme\":\"moonstone\"}");
+    await write(vaultA, ".obsidian/snippets/pretty.css", "body { color: teal; }");
+    await write(vaultA, ".obsidian/plugins/demo/data.json", "{\"apiKey\":\"must-not-sync\"}");
+    await write(vaultA, ".obsidian/plugins/demo/main.js", "must-not-sync");
+    await write(vaultA, ".obsidian/workspace.json", "{\"volatile\":true}");
+    const off = await executeLocalSync(base());
+    expect(off.manifest.entries.map((entry) => entry.path)).toEqual(["note.md"]);
+    const on = await executeLocalSync({ ...base(), includeConfig: true });
+    expect(on.manifest.entries.map((entry) => entry.path)).toEqual([".obsidian/app.json", ".obsidian/snippets/pretty.css", "note.md"]);
+    const guest = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", includeConfig: true });
+    expect(await read(vaultB, ".obsidian/app.json")).toBe("{\"theme\":\"moonstone\"}"); expect(await read(vaultB, ".obsidian/snippets/pretty.css")).toBe("body { color: teal; }");
+    await expect(fs.stat(path.join(vaultB, ".obsidian", "plugins"))).rejects.toThrow(); await expect(fs.stat(path.join(vaultB, ".obsidian", "workspace.json"))).rejects.toThrow();
+    await write(vaultB, ".obsidian/snippets/pretty.css", "body { color: orange; }");
+    const changed = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", includeConfig: true, baseline: baselineOf(guest.manifest.entries) });
+    expect(changed.manifest.generation).toBe(4);
+    // Device A turns the option off: its stale config must neither upload nor delete remote config,
+    // and the dormant encrypted entries/objects remain in the new manifest for a later opt-in.
+    const paused = await executeLocalSync({ ...base(), includeConfig: false, baseline: baselineOf(on.manifest.entries) });
+    expect(paused.plan.actions).toEqual([]); expect(paused.manifest.entries.map((entry) => entry.path)).toEqual([".obsidian/app.json", ".obsidian/snippets/pretty.css", "note.md"]);
+    expect(await read(vaultA, ".obsidian/snippets/pretty.css")).toBe("body { color: teal; }");
+    const retained = { entries: nextBaselineEntries(baselineOf(on.manifest.entries).entries, paused.manifest.entries, false) };
+    expect(retained.entries[".obsidian/snippets/pretty.css"]).toEqual(baselineOf(on.manifest.entries).entries[".obsidian/snippets/pretty.css"]);
+    const resumed = await executeLocalSync({ ...base(), includeConfig: true, baseline: retained });
+    expect(await read(vaultA, ".obsidian/snippets/pretty.css")).toBe("body { color: orange; }"); expect(resumed.plan.counts.download).toBe(1);
   });
 });

@@ -45,4 +45,14 @@ describe("移动端 Vault 抽象层（纯 Web，无 Node fs）", () => {
     const c = new AbortController(); c.abort();
     await expect(scanMobileVault(v, c.signal)).rejects.toThrow();
   });
+  it("配置同步显式启用后只扫描并允许写入安全的 .obsidian 设置与主题", async () => {
+    const v = memoryVault(); const enc = new TextEncoder();
+    for (const [p, t] of [[".obsidian/app.json", "{}"], [".obsidian/snippets/a.css", "x"], [".obsidian/themes/Theme/theme.css", "t"], [".obsidian/plugins/p/main.js", "code"], [".obsidian/plugins/p/data.json", "token"], [".obsidian/workspace.json", "{}"], [".obsidian/cache/x.json", "{}"], ["note.md", "ok"]] as const) await v.writeBinary(p, enc.encode(t));
+    expect((await scanMobileVault(v)).map((f) => f.path)).toEqual(["note.md"]);
+    expect((await scanMobileVault(v, undefined, true)).map((f) => f.path)).toEqual([".obsidian/app.json", ".obsidian/snippets/a.css", ".obsidian/themes/Theme/theme.css", "note.md"]);
+    await writeMobileVaultFile(v, ".obsidian/snippets/new.css", enc.encode("new"), undefined, true);
+    expect(v.files.has(".obsidian/snippets/new.css")).toBe(true);
+    await expect(writeMobileVaultFile(v, ".obsidian/plugins/p/new.js", enc.encode("bad"), undefined, true)).rejects.toThrow();
+    await expect(writeMobileVaultFile(v, ".obsidian/app.json", enc.encode("{"))).rejects.toThrow();
+  });
 });

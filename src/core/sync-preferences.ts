@@ -7,6 +7,8 @@ export interface SyncPreferences {
   strategy: SyncStrategy;
   /** 每次手动同步前是否显示策略选择与变更预览；安全警告永远不能关闭。 */
   confirmBeforeEverySync: boolean;
+  /** Opt-in safe subset of .obsidian (settings and presentation assets). Off by default. */
+  syncConfigFolder: boolean;
   retentionDays: 7;
   autoConcurrency: boolean;
   maxConcurrency: number;
@@ -18,6 +20,7 @@ export function defaultSyncPreferences(platform: SyncPlatform): SyncPreferences 
   return {
     strategy: "bidirectional",
     confirmBeforeEverySync: true,
+    syncConfigFolder: false,
     retentionDays: 7,
     autoConcurrency: true,
     maxConcurrency: platform === "desktop" ? 8 : 4,
@@ -41,6 +44,7 @@ export function normalizeSyncPreferences(raw: unknown, platform: SyncPlatform): 
     strategy: strategies.includes(input.strategy as SyncStrategy) ? input.strategy as SyncStrategy : defaults.strategy,
     // 若旧配置显式设为 false 则保留；其他非布尔值仍以确认开启为安全默认。
     confirmBeforeEverySync: input.confirmBeforeEverySync === false ? false : true,
+    syncConfigFolder: input.syncConfigFolder === true,
     retentionDays: 7,
     autoConcurrency: input.autoConcurrency === false ? false : true,
     maxConcurrency: typeof input.maxConcurrency === "number" && Number.isFinite(input.maxConcurrency)

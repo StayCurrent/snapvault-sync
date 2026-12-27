@@ -64,4 +64,14 @@ describe("desktop sync vault scanning", () => {
     expect(isSyncCandidatePath("a\\b.md")).toBe(false);
     expect(isSyncCandidatePath("folder/a.md")).toBe(true);
   });
+  it("explicit opt-in scans only safe .obsidian config/appearance files and never plugin secrets", async () => {
+    await write("同步知识.md", "hello"); await write(".obsidian/app.json", "{\"a\":1}"); await write(".obsidian/hotkeys.json", "{}");
+    await write(".obsidian/snippets/theme.css", "body{}"); await write(".obsidian/themes/Solarized/theme.css", "x"); await write(".obsidian/icons/star.svg", "<svg/>");
+    await write(".obsidian/plugins/demo/main.js", "code"); await write(".obsidian/plugins/demo/data.json", "{\"token\":\"secret\"}"); await write(".obsidian/plugins/snapvault-sync/data.json", "{\"hidden\":true}");
+    await write(".obsidian/workspace.json", "{}"); await write(".obsidian/workspace-mobile.json", "{}"); await write(".obsidian/cache/index.json", "{}"); await write(".obsidian/snippets/evil.js", "code"); await write(".git/config", "git"); await write(".trash/a.md", "old");
+    expect((await scanSyncVault(root)).map((f) => f.path)).toEqual(["同步知识.md"]);
+    const optedIn = (await scanSyncVault(root, undefined, true)).map((f) => f.path);
+    expect(optedIn).toEqual([".obsidian/app.json", ".obsidian/hotkeys.json", ".obsidian/icons/star.svg", ".obsidian/snippets/theme.css", ".obsidian/themes/Solarized/theme.css", "同步知识.md"].sort((a, b) => a < b ? -1 : a > b ? 1 : 0));
+    expect(optedIn.some((p) => /plugins|workspace|cache|\.git|\.trash|data\.json|\.js$/.test(p))).toBe(false);
+  });
 });

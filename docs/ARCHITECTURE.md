@@ -18,6 +18,9 @@ English diagram: [architecture-en.svg](assets/architecture-en.svg)
 | 中转仓库 | 本地绝对目录／已挂载 NAS，或 OSS Bucket＋Prefix；只存密文对象、加密 head、加密设备记录和恢复区密文 |
 | 其他设备 | 必须拥有已授权设备记录，并持有由一次性码＋已有设备批准交付的随机数据密钥 |
 
+### 可选配置同步（默认关闭）
+
+默认忽略所有以 `.` 开头的路径。只有用户在对应同步源勾选“同步 Obsidian 配置文件（.obsidian）”后，扫描器才接受安全白名单：`.obsidian/*.json`（排除 `workspace*.json`、`types.json` 等）以及 `snippets/*.css`、`themes/` 的样式与静态资源、`icons/` 的 SVG/PNG。`.obsidian/plugins/` 下的插件代码和 data.json、缓存、密钥、脚本、嵌套隐藏目录始终不参与。同步计划会按开关过滤本地、远端与旧基线；关闭时远端配置条目和旧配置基线保持休眠，不触发删除或覆盖，重新开启后再做三方比较。写入事务仅在该开关启用时允许写入白名单配置路径。
 ### 一次同步
 
 1. **扫描**：桌面扫描本地目录；移动端通过 Vault 后端读取文件。
@@ -60,6 +63,10 @@ OSS 与本地/NAS 都使用 `PairingStore`：读取／写入／列举／删除�
 1.x 为协作式软撤销：从授权列表删除记录（OSS 删除失败时写加密 `revokedAt` 标记）。设备在同步、移除操作、加载授权页或刷新设备列表时检查自身记录；一旦缺失立即进入“已移出同步库”页，只保留重新输入一次性码。其他设备下次读取列表时不再显示已吊销记录。强撤销与密钥轮换留待 2.0。
 
 ## English
+### Optional configuration sync (off by default)
+
+Hidden paths are ignored by default. After the user enables configuration sync for a source, only a safe subset is accepted: .obsidian/*.json core settings (excluding workspace*.json, 	ypes.json, caches), .obsidian/snippets/*.css, theme CSS/static assets under .obsidian/themes/, and SVG/PNG icons. Plugin code and data.json under .obsidian/plugins/, caches, secrets, scripts, nested hidden paths and executable files are always excluded. Local, remote and baseline entries are filtered per option; while off, prior remote config and the previous config baseline stay dormant without deletes or overwrites. The write transaction allows whitelisted config paths only when opted in.
+
 
 **Plaintext stays on your device; encryption and decryption happen locally; the repository stores ciphertext only.** There is no SnapVault account server that can read your notes.
 

@@ -1,6 +1,7 @@
 import { randomBytes } from "@noble/hashes/utils.js";
 import type { MobileVaultBackend } from "../platform/mobile-vault";
 import { userError } from "../i18n/errors";
+import { isSyncCandidatePath } from "./sync-scope";
 
 type Status = "preparing" | "applying" | "applied";
 interface JournalOp { path: string; kind: "write" | "delete"; originalExisted: boolean; backupFile: string | null; }
@@ -15,11 +16,12 @@ const enc = new TextEncoder(); const dec = new TextDecoder();
 export class MobileSyncTransaction {
   private readonly dir: string;
   private readonly operations = new Map<string, { kind: "write" | "delete"; data?: Uint8Array }>();
-  constructor(private readonly backend: MobileVaultBackend, private readonly signal?: AbortSignal) {
+  constructor(private readonly backend: MobileVaultBackend, private readonly signal?: AbortSignal, private readonly includeConfig = false) {
     this.dir = `.snapvault-sync-local/txn-${Date.now()}-${[...randomBytes(8)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
   }
-  stageWrite(path: string, data: Uint8Array): void { if (!path || path.startsWith(".") || path.includes("\\") || path.split("/").some((p) => !p || p === "." || p === "..")) throw userError("path.unsafeMobileSimple"); this.operations.set(path, { kind: "write", data }); }
-  stageDelete(path: string): void { if (!path || path.startsWith(".") || path.includes("\\") || path.split("/").some((p) => !p || p === "." || p === "..")) throw userError("path.unsafeMobileSimple"); this.operations.set(path, { kind: "delete" }); }
+  private assertWritablePath(path: string): void { if (!isSyncCandidatePath(path, this.includeConfig) || path.startsWith(".snapvault-sync-local/")) throw userError("path.unsafeMobileSimple"); }
+  stageWrite(path: string, data: Uint8Array): void { this.assertWritablePath(path); this.operations.set(path, { kind: "write", data }); }
+  stageDelete(path: string): void { this.assertWritablePath(path); this.operations.set(path, { kind: "delete" }); }
   private async journal(j: Journal): Promise<void> { await this.backend.ensureFolder(this.dir); await this.backend.writeBinary(`${this.dir}/journal.json`, enc.encode(JSON.stringify(j))); }
   private async cleanup(dir: string): Promise<void> { const files = await this.backend.listAllFiles(dir); for (const f of files) await this.backend.remove(f); await this.backend.removeFolder(dir); }
   async commit(beforeCommitPoint?: () => Promise<void>): Promise<void> {

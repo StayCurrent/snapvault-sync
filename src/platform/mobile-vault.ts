@@ -3,6 +3,8 @@ import { toHex } from "../core/sync-code";
 import type { SyncEntry } from "../core/sync-plan";
 import type { SyncPlatform } from "../core/transfer-scheduler";
 import { userError } from "../i18n/errors";
+import { isSyncCandidatePath } from "../core/sync-scope";
+export { isSyncCandidatePath } from "../core/sync-scope";
 
 /** 移动端 Vault 的最小抽象：路径始终为 Vault 相对 POSIX 路径，不需要 Node fs 或绝对路径。 */
 export interface MobileVaultBackend {
@@ -17,19 +19,14 @@ export interface MobileVaultBackend {
   listAllFiles(prefix: string): Promise<string[]>;
   removeFolder(path: string): Promise<void>;
 }
-/** 纯字符串路径校驗，不能在移动端引入带 node:fs 的桌面模块。 */
-function isSyncCandidatePath(relativePath: string): boolean {
-  if (!relativePath || relativePath.includes("\\") || relativePath.startsWith("/") || relativePath.endsWith("/")) return false;
-  return relativePath.split("/").every((part) => part !== "" && part !== "." && part !== ".." && !part.startsWith("."));
-}
 export interface MobileVaultFile extends SyncEntry { mtimeMs: number; kind: "note" | "attachment"; }
 
 /** 在桌面 Node 与移动 WebView 都兼容的扫描：只算哈希/大小，不依赖 node:path/fs。 */
-export async function scanMobileVault(backend: MobileVaultBackend, signal?: AbortSignal): Promise<MobileVaultFile[]> {
+export async function scanMobileVault(backend: MobileVaultBackend, signal?: AbortSignal, includeConfig = false): Promise<MobileVaultFile[]> {
   const result: MobileVaultFile[] = [];
   for (const file of (await backend.listFiles()).sort()) {
     signal?.throwIfAborted();
-    if (!isSyncCandidatePath(file) || file.startsWith(".snapvault-sync-local/")) continue;
+    if (!isSyncCandidatePath(file, includeConfig) || file.startsWith(".snapvault-sync-local/")) continue;
     const data = await backend.readBinary(file);
     const extension = file.includes(".") ? file.slice(file.lastIndexOf(".")).toLowerCase() : "";
     result.push({ path: file, hash: toHex(sha256(data)), size: data.byteLength, mtimeMs: 0, kind: extension === ".md" || extension === ".canvas" ? "note" : "attachment" });
@@ -41,9 +38,9 @@ export async function scanMobileVault(backend: MobileVaultBackend, signal?: Abor
  * 移动端单文件安全写入层：先写隐藏暂存文件并回读校验，再重命名到最终路径。
  * 不覆盖现有笔记由调用方预检保证；本层用于下载远端变更和用户确认后的恢复。
  */
-export async function writeMobileVaultFile(backend: MobileVaultBackend, relativePath: string, data: Uint8Array, signal?: AbortSignal): Promise<void> {
+export async function writeMobileVaultFile(backend: MobileVaultBackend, relativePath: string, data: Uint8Array, signal?: AbortSignal, includeConfig = false): Promise<void> {
   signal?.throwIfAborted();
-  if (!isSyncCandidatePath(relativePath)) throw userError("path.unsafeMobile", { path: relativePath });
+  if (!isSyncCandidatePath(relativePath, includeConfig)) throw userError("path.unsafeMobile", { path: relativePath });
   const parent = relativePath.includes("/") ? relativePath.slice(0, relativePath.lastIndexOf("/")) : "";
   if (parent) await backend.ensureFolder(parent);
   const temp = `${parent ? parent + "/" : ""}.snapvault-sync-${toHex(sha256(data)).slice(0, 16)}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`;

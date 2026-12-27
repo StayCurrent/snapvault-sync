@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.15 — 2026-12-27
+
+### Optional configuration sync
+- New per-source preference **Sync Obsidian configuration (.obsidian, off by default)** for local/NAS, desktop OSS and mobile OSS.
+- Opt-in scope is a safe subset: core JSON settings plus CSS snippets, themes and icons. Plugin code/data.json, workspaces, caches, secrets, nested hidden paths and executable scripts are always excluded.
+- When off, prior remote config entries and the old config baseline remain dormant/preserved; no upload, download or deletion of config occurs. Re-enabling converges normally.
+- Desktop and mobile write transactions accept only whitelisted config paths when the option is enabled.
+
+### Friendlier review and conflict recovery UI
+- Sync result: richer success/conflict hero, five action tiles, actionable conflict guidance and clear next step.
+- Conflict center: overview, type/count chips, side-by-side local/conflict version cards with size and time, icon actions and safety note.
+- Manual merge: guided header, line/character statistics, distinct local/conflict/editable panels and save guidance.
+- Preflight: icon-led direction/reason per file, size, clearer deletion/conflict explanations and responsive layout.
+
+### Polish
+- Desktop brand icon centered vertically beside title instead of hugging the top edge.
+- Settings navigation entry receives an off-white adaptive up/down sync-arrows icon on mobile and desktop settings tabs.
+- Community-review fixes retained (no product name in manifest description, Setting headings, CSS classes/setCssStyles, DOM-built QR SVG).
+
 ## 1.0.14 — 2026-12-27
 
 ### Sync experience
@@ -16,6 +35,7 @@
 - README rewritten in Chinese and English with architecture diagrams, screenshots, family links, setup, daily use and security boundaries.
 
 ### Release engineering
+- Community-review compliance: manifest description no longer contains the redundant product name; section headings use `Setting.setHeading()`; dynamic styles use `setCssStyles()`/CSS classes; the offline QR SVG is built from DOM nodes instead of `innerHTML`; popout-safe timers use `window.setTimeout`.
 - Fixed corrupted versions.json and included the 1.0.x version map.
 - Rebuilt universal plugin package, sanitized repository snapshot, source handoff and SHA-256 manifest.
 

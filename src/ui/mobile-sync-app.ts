@@ -1,4 +1,4 @@
-import { Modal, Notice, Platform, Plugin, PluginSettingTab, Setting, TextComponent, TFile, type App } from "obsidian";
+import { Modal, Notice, Platform, Plugin, PluginSettingTab, Setting, TextComponent, TFile, setIcon, type App, type IconName } from "obsidian";
 import { buildDeviceInfo } from "../core/device-identity";
 import { executeMobileOssSync, type MobileOssSyncResult } from "../core/mobile-oss-executor";
 import { previewMobileOssSync, type MobileOssPreview } from "../core/mobile-oss-plan";
@@ -13,8 +13,11 @@ import { OssRestClient } from "../targets/oss-rest-client";
 import type { OssCredential } from "../../../snapvault-backup/src/core/types";
 import { localizeSyncDom, msg, resolveSyncLanguage, setSyncLanguage } from "../i18n";
 import type { SyncProgress } from "../core/sync-progress";
-import { formatSyncProgress } from "./sync-progress-format";
+import { formatBytes, formatSyncProgress } from "./sync-progress-format";
 import { SyncCodeModal } from "./sync-code-qr";
+import { createSectionHeading } from "./section-heading";
+import { decorateSyncSettingsNav } from "./sync-nav-icon";
+import { nextBaselineEntries } from "../core/sync-scope";
 import { SyncResultModal } from "./sync-result-modal";
 import { CacheCleanupModal } from "./cache-cleanup-modal";
 import { hideSyncProgressNotice, showSyncNotice } from "./sync-notice";
@@ -26,7 +29,7 @@ import { createSyncProgressView } from "./sync-progress-ui";
 import { buildOssPairingLink, parseOssPairingLink } from "../core/pairing-link";
 import { renderPreviewAnalysis } from "./sync-preview-view";
 import { endLiveSyncProgress, mountInlineSyncProgress, showLiveSyncMessage, startLiveSyncProgress, updateLiveSyncProgress } from "./sync-live-progress";
-import { primaryButtonLabel, renderSyncHero } from "./sync-hero";
+import { formatTimestamp, primaryButtonLabel, renderSyncHero } from "./sync-hero";
 import { renderLanguagePicker } from "./language-picker";
 import { detectThisDeviceName, isGenericDeviceName } from "../platform/device-name";
 import { renderDeviceDisclosure } from "./device-disclosure";
@@ -61,7 +64,7 @@ export class MobileSyncController {
   get state(): MobileStoredState | null {
     const vaultId = this.vaultId; if (!vaultId) return null;
     const name = this.platform === "desktop" ? msg("runtime.auto1") : msg("runtime.auto2");
-    const defaults: MobileStoredState = { version: 1, deviceId: this.installationId, deviceName: name, baseline: { entries: {} }, confirmBeforeEverySync: true, strategy: "bidirectional" };
+    const defaults: MobileStoredState = { version: 1, deviceId: this.installationId, deviceName: name, baseline: { entries: {} }, confirmBeforeEverySync: true, syncConfigFolder: false, strategy: "bidirectional" };
     return new MobileStateStore(window.localStorage, vaultId).load(defaults);
   }
   get store(): MobileStateStore | null { return this.vaultId ? new MobileStateStore(window.localStorage, this.vaultId) : null; }
@@ -100,7 +103,7 @@ export class MobileSyncController {
     return { code: code ?? "", state, repo, key, cred };
   }
   private assertStrategyAllowed(state: MobileStoredState, strategy: SyncStrategy): void { if (state.newDevice && strategy === "local-to-remote") throw new Error(msg("strategyGuide.newDeviceRestricted")); }
-  async preview(strategy: SyncStrategy): Promise<MobileOssPreview> { const { key, state, repo } = await this.unlocked(); this.assertStrategyAllowed(state, strategy); return previewMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline }); }
+  async preview(strategy: SyncStrategy): Promise<MobileOssPreview> { const { key, state, repo } = await this.unlocked(); this.assertStrategyAllowed(state, strategy); return previewMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true }); }
   async sync(strategy: SyncStrategy, signal: AbortSignal, onProgress?: (progress: SyncProgress) => void, abort?: () => void): Promise<MobileOssSyncResult> {
     const { key, state, repo } = await this.unlocked();
     this.assertStrategyAllowed(state, strategy);
@@ -109,11 +112,11 @@ export class MobileSyncController {
     const guard = async (): Promise<void> => { const devices = await repo.listDevices(key); if (!devices.some((item) => item.deviceId === state.deviceId)) { revoked = true; abort?.(); throw new Error(msg("device.revoked")); } };
     try {
       watchdog = window.setInterval(() => { if (checking) return; checking = true; void guard().catch(() => {}).finally(() => { checking = false; }); }, 1200);
-      const result = await executeMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, signal, platform: this.platform, onProgress, assertCommitAllowed: guard });
+      const result = await executeMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true, signal, platform: this.platform, onProgress, assertCommitAllowed: guard });
       // The main head is already committed here. Persist local success state first;
       // device-presence bookkeeping is best-effort and must never turn a committed sync into a reported failure.
       const now = new Date();
-      state.baseline = { entries: Object.fromEntries(result.manifest.entries.map((entry) => [entry.path, { hash: entry.hash, size: entry.size }])) };
+      state.baseline = { entries: nextBaselineEntries(state.baseline.entries, result.manifest.entries, state.syncConfigFolder === true) };
       state.newDevice = false;
       state.history = appendSyncHistory(state.history, { at: now.toISOString(), strategy, status: "success", deviceName: state.deviceName, upload: result.uploaded, download: result.downloaded, deletedLocal: result.deletedLocal, deletedRemote: result.deletedRemote, conflicts: result.conflictCopies.length });
       state.lastSuccessAt = now.toISOString(); this.saveState(state);
@@ -140,10 +143,10 @@ export class MobileSyncController {
   async keepBothConflict(copyPath: string): Promise<void> { try { const stat = await this.app.vault.adapter.stat(copyPath); if (!stat) return; const dismissed = this.dismissedConflicts(); dismissed[copyPath] = stat.mtime; window.localStorage.setItem(`snapvault-sync-dismissed-conflicts:${this.vaultId ?? "none"}`, JSON.stringify(dismissed)); } catch { /* 本地存储不可用时仍保留文件，只是仍会显示在列表中 */ } }
   private async conflictPaths(): Promise<string[]> { const scanned: string[] = []; const adapter = this.app.vault.adapter; const walk = async (directory: string): Promise<void> => { let listing; try { listing = await adapter.list(directory); } catch { return; } for (const file of listing.files) scanned.push(file); for (const folder of listing.folders) await walk(folder); }; await walk(""); return collectConflictCandidates(scanned, this.knownConflicts); }
   /** 冲突中心基于 Vault 适配器的真实文件，而不是可能尚未更新的 Vault 高层 TFile 索引。 */
-  async listConflicts(): Promise<Array<{ original: string; copy: string; text: boolean }>> {
-    const result: Array<{ original: string; copy: string; text: boolean }> = []; const dismissed = this.dismissedConflicts(); const adapter = this.app.vault.adapter;
+  async listConflicts(): Promise<Array<{ original: string; copy: string; text: boolean; originalSize: number; copySize: number; copyMtime: number; originalMtime: number }>> {
+    const result: Array<{ original: string; copy: string; text: boolean; originalSize: number; copySize: number; copyMtime: number; originalMtime: number }> = []; const dismissed = this.dismissedConflicts(); const adapter = this.app.vault.adapter;
     for (const copy of await this.conflictPaths()) {
-      const original = originalPathFromConflict(copy); if (!original) continue; if (!(await adapter.exists(copy)) || !(await adapter.exists(original))) continue; const stat = await adapter.stat(copy); if ((dismissed[copy] ?? -1) >= (stat?.mtime ?? 0)) continue; result.push({ original, copy, text: isMergeableTextConflict(original) });
+      const original = originalPathFromConflict(copy); if (!original) continue; if (!(await adapter.exists(copy)) || !(await adapter.exists(original))) continue; const stat = await adapter.stat(copy); const originalStat = await adapter.stat(original); if ((dismissed[copy] ?? -1) >= (stat?.mtime ?? 0)) continue; result.push({ original, copy, text: isMergeableTextConflict(original), originalSize: originalStat?.size ?? 0, copySize: stat?.size ?? 0, copyMtime: stat?.mtime ?? Date.now(), originalMtime: originalStat?.mtime ?? Date.now() });
     }
     return result.sort((a, b) => a.original.localeCompare(b.original));
   }
@@ -189,7 +192,7 @@ export class MobileSyncController {
     while (!joined) {
       signal?.throwIfAborted(); if (Date.now() > deadline) throw new Error(msg("pairing.timeout"));
       for (const request of pending.requests) { const offer = pending.offers.find((item) => item.sid === request.sid); if (!offer) continue; try { const key = await receivePairingKey(raw, pending.secretKey, offer, request.rid); joined = { key, vaultId: offer.vaultId, sid: offer.sid }; break; } catch { /* 尚未批准或仍在加密写入，下次轮询重试 */ } }
-      if (!joined) await new Promise((resolve) => setTimeout(resolve, 700));
+      if (!joined) await new Promise((resolve) => window.setTimeout(resolve, 700));
     }
     raw.setAbortSignal(undefined);
     this.setConnection(connection, cred); const state = this.rejoinState(joined.vaultId, connection, await detectThisDeviceName(this.platform, this.vaultName)); const repo = new OssEncryptedRepository(raw, joined.vaultId);
@@ -215,7 +218,7 @@ export class MobileSyncController {
       const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15); let n = 1;
       do { target = `${stem}.recovered-${stamp}${n > 1 ? "-" + n : ""}${ext}`; n += 1; } while (await this.backend.exists(target));
     }
-    await writeMobileVaultFile(this.backend, target, fromBase64(item.dataBase64));
+    await writeMobileVaultFile(this.backend, target, fromBase64(item.dataBase64), undefined, true);
     await repo.removeRecovery(key, id); return target;
   }
 }
@@ -233,28 +236,29 @@ class MobileSyncTab extends PluginSettingTab {
   constructor(app: App, private readonly plugin: Plugin, private readonly c: MobileSyncController) { super(app, plugin); }
   private hostRefresh?: () => void;
   setHostRefresh(callback?: () => void): void { this.hostRefresh = callback; }
-  getDisplayText(): string { return "SnapVault Sync OSS"; }
-  display(): void { if (this.hostRefresh) { this.hostRefresh(); return; } this.renderInto(this.containerEl); }
-  renderInto(containerEl: HTMLElement, isCurrent: () => boolean = () => true): void { void this.render(containerEl, isCurrent).then(() => { if (isCurrent()) { localizeSyncDom(containerEl); if (!this.hostRefresh) { const footer = containerEl.createDiv({ cls: "snapvault-sync-sponsor-wrap" }); renderSponsorCard(footer, this.plugin.manifest); } } }).catch((e) => { if (isCurrent()) containerEl.createEl("p", { cls: "sv-danger", text: e instanceof Error ? e.message : String(e) }); }); }
+  getDisplayText(): string { return "SnapVault Sync"; }
+  display(): void { decorateSyncSettingsNav(this.containerEl.ownerDocument); if (this.hostRefresh) { this.hostRefresh(); return; } this.renderInto(this.containerEl); }
+  renderInto(containerEl: HTMLElement, isCurrent: () => boolean = () => true): void { decorateSyncSettingsNav(containerEl.ownerDocument); void this.render(containerEl, isCurrent).then(() => { if (isCurrent()) { localizeSyncDom(containerEl); if (!this.hostRefresh) { const footer = containerEl.createDiv({ cls: "snapvault-sync-sponsor-wrap" }); renderSponsorCard(footer, this.plugin.manifest); } } }).catch((e) => { if (isCurrent()) containerEl.createEl("p", { cls: "sv-danger", text: e instanceof Error ? e.message : String(e) }); }); }
   private async render(containerEl: HTMLElement = this.containerEl, isCurrent: () => boolean = () => true): Promise<void> {
     containerEl.empty(); containerEl.addClass("snapvault-sync-view"); const preload = containerEl.createDiv({ cls: "snapvault-sync-page-loading" }); preload.createDiv({ cls: "snapvault-sync-page-loading-label", text: msg("page.loading") }); preload.createDiv({ cls: "snapvault-sync-page-loading-track" }).createDiv({ cls: "snapvault-sync-page-loading-bar" });
     await this.c.ensureDeviceName(); const state = this.c.state;
     if (!isCurrent()) return;
     if (!this.hostRefresh) setSyncLanguage(resolveSyncLanguage(state?.language ?? "auto"));
     containerEl.empty(); containerEl.addClass("snapvault-sync-view"); const intro = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-intro" });
-    const brandRow = intro.createDiv({ cls: "snapvault-sync-brand-row" }); brandRow.createDiv({ cls: "snapvault-sync-brand-mark", text: "↻" }); const brandCopy = brandRow.createDiv({ cls: "snapvault-sync-brand-copy" }); const titleLine = brandCopy.createDiv({ cls: "snapvault-sync-title-line" }); titleLine.createEl("h2", { text: "SnapVault Sync" }); titleLine.createDiv({ cls: "snapvault-sync-version", text: msg("hero.version", { version: this.plugin.manifest.version }) }); titleLine.createDiv({ cls: "snapvault-sync-source-badge", text: msg("source.oss") }); brandCopy.createEl("p", { cls: "snapvault-sync-product-intro", text: msg("hero.productIntro") });
+    const brandRow = intro.createDiv({ cls: "snapvault-sync-brand-row" }); brandRow.createDiv({ cls: "snapvault-sync-brand-mark", text: "↻" }); const brandCopy = brandRow.createDiv({ cls: "snapvault-sync-brand-copy" }); const titleLine = brandCopy.createDiv({ cls: "snapvault-sync-title-line" }); createSectionHeading(titleLine, "SnapVault Sync", "snapvault-sync-brand-heading"); titleLine.createDiv({ cls: "snapvault-sync-version", text: msg("hero.version", { version: this.plugin.manifest.version }) }); titleLine.createDiv({ cls: "snapvault-sync-source-badge", text: msg("source.oss") }); brandCopy.createEl("p", { cls: "snapvault-sync-product-intro", text: msg("hero.productIntro") });
     if (!this.c.vaultId || !state?.oss) {
-      const status = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status" }); status.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.status") }); const pending = status.createDiv({ cls: "snapvault-sync-setup-status" }); pending.createEl("strong", { text: msg("setup.ossStatusTitle") }); pending.createEl("p", { text: msg("setup.ossStatusDesc") });
-      const actionArea = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); actionArea.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.action") }); const panel = actionArea.createDiv({ cls: "snapvault-sync-operation-panel snapvault-sync-setup-action" }); panel.createDiv({ cls: "snapvault-sync-setup-action-hint", text: msg("setup.ossActionHint") }); const pendingButton = panel.createEl("button", { cls: "snapvault-sync-primary", text: primaryButtonLabel() }); pendingButton.disabled = true; pendingButton.setAttribute("aria-disabled", "true");
-      const config = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-config" }); config.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.config") }); this.setupForm(config); return;
+      const status = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status" }); createSectionHeading(status, msg("zone.status"), "snapvault-sync-zone-title"); const pending = status.createDiv({ cls: "snapvault-sync-setup-status" }); pending.createEl("strong", { text: msg("setup.ossStatusTitle") }); pending.createEl("p", { text: msg("setup.ossStatusDesc") });
+      const actionArea = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); createSectionHeading(actionArea, msg("zone.action"), "snapvault-sync-zone-title"); const panel = actionArea.createDiv({ cls: "snapvault-sync-operation-panel snapvault-sync-setup-action" }); panel.createDiv({ cls: "snapvault-sync-setup-action-hint", text: msg("setup.ossActionHint") }); const pendingButton = panel.createEl("button", { cls: "snapvault-sync-primary", text: primaryButtonLabel() }); pendingButton.disabled = true; pendingButton.setAttribute("aria-disabled", "true");
+      const config = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-config" }); createSectionHeading(config, msg("zone.config"), "snapvault-sync-zone-title"); this.setupForm(config); return;
     }
     if (!this.hostRefresh) renderLanguagePicker(intro, state.language ?? "auto", (value) => { state.language = value; this.c.saveState(state); setSyncLanguage(resolveSyncLanguage(value)); this.display(); });
     const authLoader = containerEl.createDiv({ cls: "snapvault-sync-page-loading" }); authLoader.createDiv({ cls: "snapvault-sync-page-loading-label", text: msg("page.checkingAccess") }); authLoader.createDiv({ cls: "snapvault-sync-page-loading-track" }).createDiv({ cls: "snapvault-sync-page-loading-bar" });
     const revoked = await this.c.isRevoked(); authLoader.remove(); window.dispatchEvent(new CustomEvent("snapvault-sync:authorization-checked")); if (!isCurrent()) return; if (revoked) { this.renderRevokedPage(containerEl, state); return; }
-    const status = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status" }); status.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.status") }); renderSyncHero(status, { target: msg("hero.oss"), targetDetail: msg("runtime.auto97", { p0: state.oss.bucket, p1: state.oss.prefix ? "/" + state.oss.prefix : "" }), deviceName: state.deviceName, lastSuccessAt: state.lastSuccessAt }); mountInlineSyncProgress(status); const pendingConflicts = await this.c.listConflicts(); if (pendingConflicts.length > 0) { const warning = status.createDiv({ cls: "snapvault-sync-conflict-alert" }); warning.createSpan({ cls: "snapvault-sync-conflict-alert-text", text: msg("conflict.pending", { count: pendingConflicts.length }) }); const handle = warning.createEl("button", { cls: "mod-warning", text: msg("result.resolveConflicts") }); handle.onclick = () => { new MobileConflictCenterModal(this.app, this.c, () => this.display()).open(); }; }
-    const actionArea = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); actionArea.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.action") });
+    const status = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status" }); createSectionHeading(status, msg("zone.status"), "snapvault-sync-zone-title"); renderSyncHero(status, { target: msg("hero.oss"), targetDetail: msg("runtime.auto97", { p0: state.oss.bucket, p1: state.oss.prefix ? "/" + state.oss.prefix : "" }), deviceName: state.deviceName, lastSuccessAt: state.lastSuccessAt }); mountInlineSyncProgress(status); const pendingConflicts = await this.c.listConflicts(); if (pendingConflicts.length > 0) { const warning = status.createDiv({ cls: "snapvault-sync-conflict-alert" }); warning.createSpan({ cls: "snapvault-sync-conflict-alert-text", text: msg("conflict.pending", { count: pendingConflicts.length }) }); const handle = warning.createEl("button", { cls: "mod-warning", text: msg("result.resolveConflicts") }); handle.onclick = () => { new MobileConflictCenterModal(this.app, this.c, () => this.display()).open(); }; }
+    const actionArea = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); createSectionHeading(actionArea, msg("zone.action"), "snapvault-sync-zone-title");
     renderOperationPanel(actionArea, { strategy: state.strategy, allowedStrategies: state.newDevice ? ["bidirectional", "remote-to-local"] : undefined, onStrategy: (next) => { state.strategy = next; this.c.saveState(state); }, onSync: () => { void this.triggerSync(state); } });
-    const config = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-config" }); config.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.config") });
+    const config = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-config" }); createSectionHeading(config, msg("zone.config"), "snapvault-sync-zone-title");
+    new Setting(config).setName(msg("configSync.label")).setDesc(msg("configSync.desc")).addToggle((t) => t.setValue(state.syncConfigFolder === true).onChange((v) => { state.syncConfigFolder = v; this.c.saveState(state); }));
     new Setting(config).setName(msg("runtime.auto118")).setDesc(msg("runtime.auto119")).addToggle((t) => t.setValue(state.confirmBeforeEverySync).onChange((v) => { state.confirmBeforeEverySync = v; this.c.saveState(state); }));
     new Setting(config).addButton((b) => b.setButtonText(msg("runtime.auto121")).setWarning().onClick(async () => { await this.c.disconnect(); this.display(); }));
     new Setting(config).setName(msg("mobile.recoveryOpen")).setDesc(msg("mobile.recoverySettingsDesc")).addButton((b) => b.setButtonText(msg("mobile.recoveryOpen")).onClick(() => { new MobileRecoveryModal(this.app, this.c).open(); }));
@@ -267,7 +271,7 @@ class MobileSyncTab extends PluginSettingTab {
   private setupForm(root: HTMLElement): void {
     root.createEl("p", { text: msg("runtime.auto122") });
     let region = "", bucket = "", prefix = "", endpoint = "", ak = "", secret = "", joinCode = "", oneTime = ""; let regionInput: TextComponent | undefined, bucketInput: TextComponent | undefined, prefixInput: TextComponent | undefined, endpointInput: TextComponent | undefined;
-    const createHeading = root.createEl("h3", { text: msg("runtime.auto123") });
+    const createHeading = createSectionHeading(root, msg("runtime.auto123"), "snapvault-sync-plain-heading");
     new Setting(root).setName("Region").addText((t) => { regionInput = t; t.setPlaceholder("cn-hangzhou").onChange((v) => { region = v.trim(); }); });
     new Setting(root).setName("Bucket").addText((t) => { bucketInput = t; t.setPlaceholder("my-bucket").onChange((v) => { bucket = v.trim(); }); });
     new Setting(root).setName(msg("runtime.auto124")).addText((t) => { prefixInput = t; t.setPlaceholder("snapvault-sync").onChange((v) => { prefix = v.trim(); }); });
@@ -280,7 +284,7 @@ class MobileSyncTab extends PluginSettingTab {
     new Setting(root).addButton((b) => b.setButtonText(msg("connection.test")).onClick(async () => { if (!region || !bucket) { testResult.removeClass("is-success"); testResult.addClass("is-error"); testResult.setText(msg("connection.needBucket")); return; } b.setDisabled(true); b.setButtonText(msg("connection.testing")); testResult.removeClass("is-error", "is-success"); testResult.setText(msg("connection.testing")); try { const probe = new OssRestClient({ region, bucket, prefix, ...(endpoint ? { endpoint } : {}), accessKeyId: ak, accessKeySecret: secret }, new ObsidianOssTransport()); await probe.checkAccess(); testResult.addClass("is-success"); testResult.setText(msg("connection.success")); } catch (error) { testResult.addClass("is-error"); testResult.setText(msg("connection.failed", { reason: error instanceof Error ? error.message : String(error) })); } finally { b.setDisabled(false); b.setButtonText(msg("connection.test")); } }));
     const createSetting = new Setting(root).addButton((b) => b.setButtonText(msg("runtime.auto128")).setCta().onClick(async () => { try { const c = await this.c.create(conn(), cred()); showSyncNotice(msg("mobile.created", { code: c }), 0); this.display(); new SyncCodeModal(this.app, c).open(); } catch (e) { showSyncNotice(e instanceof Error ? e.message : String(e), 9000); } }));
     // 只保留一个日常加入入口：一次性快捷码。恢复码收进紧急恢复折叠区，不与快捷加入并列。
-    root.createEl("h3", { cls: "snapvault-sync-quick-join-title", text: msg("pairing.quickJoin") });
+    createSectionHeading(root, msg("pairing.quickJoin"), "snapvault-sync-quick-join-title snapvault-sync-plain-heading");
     new Setting(root).setName(msg("pairing.enterCode")).addText((t) => { t.inputEl.inputMode = "numeric"; t.setPlaceholder("000000").onChange((v) => { oneTime = v.replace(/\s/g, "").slice(0, 6); if (oneTime.length === 6) { createHeading.addClass("is-hidden"); createSetting.settingEl.addClass("is-hidden"); } }); });
     new Setting(root).addButton((b) => b.setButtonText(msg("pairing.joinOneTime")).setCta().onClick(() => { new OneTimeJoinModal(this.app, this.c, conn(), cred(), oneTime, () => this.display()).open(); }));
     const emergency = root.createEl("details", { cls: "snapvault-sync-emergency-recovery" }); emergency.createEl("summary", { text: msg("pairing.emergencySummary") });
@@ -289,8 +293,8 @@ class MobileSyncTab extends PluginSettingTab {
   }
   /** 被移除设备保留 OSS 配置与旧基线，只显示重新授权操作，不要求重新填写凭据。 */
   private renderRevokedPage(root: HTMLElement, state: MobileStoredState): void {
-    const status = root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status is-revoked" }); status.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.status") }); const box = status.createDiv({ cls: "snapvault-sync-revoked-card" }); box.createEl("strong", { text: msg("revoked.title") }); box.createEl("p", { text: msg("revoked.desc") }); box.createEl("div", { cls: "snapvault-sync-revoked-target", text: msg("revoked.target", { bucket: state.oss?.bucket ?? "", prefix: state.oss?.prefix || "—" }) });
-    const action = root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); action.createEl("h3", { cls: "snapvault-sync-zone-title", text: msg("zone.action") }); let oneTime = "";
+    const status = root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status is-revoked" }); createSectionHeading(status, msg("zone.status"), "snapvault-sync-zone-title"); const box = status.createDiv({ cls: "snapvault-sync-revoked-card" }); box.createEl("strong", { text: msg("revoked.title") }); box.createEl("p", { text: msg("revoked.desc") }); box.createEl("div", { cls: "snapvault-sync-revoked-target", text: msg("revoked.target", { bucket: state.oss?.bucket ?? "", prefix: state.oss?.prefix || "—" }) });
+    const action = root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); createSectionHeading(action, msg("zone.action"), "snapvault-sync-zone-title"); let oneTime = "";
     new Setting(action).setName(msg("revoked.codeLabel")).addText((t) => { t.inputEl.inputMode = "numeric"; t.setPlaceholder("000000").onChange((value) => { oneTime = value.replace(/\s/g, "").slice(0, 6); }); });
     new Setting(action).addButton((b) => b.setButtonText(msg("revoked.rejoin")).setCta().onClick(() => { new OneTimeJoinModal(this.app, this.c, state.oss!, null, oneTime, () => this.display(), true).open(); }));
     const emergency = action.createEl("details", { cls: "snapvault-sync-emergency-recovery" }); emergency.createEl("summary", { text: msg("pairing.emergencySummary") }); let recovery = "";
@@ -383,21 +387,32 @@ class OneTimeJoinModal extends Modal {
 
 class MobileConflictCenterModal extends Modal {
   constructor(app: App, private readonly controller: MobileSyncController, private readonly onChanged?: () => void) { super(app); }
-  onOpen(): void { this.contentEl.addClass("snapvault-sync-view", "sv-conflict-center"); this.titleEl.setText(msg("conflict.title")); this.render(); }
+  onOpen(): void { this.contentEl.addClass("snapvault-sync-view", "sv-conflict-center"); this.titleEl.setText(msg("conflict.title")); void this.render(); }
   private async render(): Promise<void> {
     this.contentEl.empty(); this.titleEl.setText(msg("conflict.title"));
-    const toolbar = this.contentEl.createDiv({ cls: "sv-conflict-toolbar" }); toolbar.createEl("p", { cls: "snapvault-sync-muted", text: msg("conflict.desc") });
-    const refresh = toolbar.createEl("button", { text: msg("conflict.reload") }); refresh.onclick = () => this.render();
-    const conflicts = await this.controller.listConflicts(); if (!conflicts.length) { this.contentEl.createDiv({ cls: "sv-conflict-empty", text: msg("conflict.empty") }); return; }
-    for (const conflict of conflicts) {
+    const conflicts = await this.controller.listConflicts();
+    const overview = this.contentEl.createDiv({ cls: "sv-conflict-overview" });
+    const overviewIcon = overview.createDiv({ cls: `sv-conflict-overview-icon${conflicts.length ? " has-pending" : " is-clean"}` }); setIcon(overviewIcon, conflicts.length ? "git-merge" : "shield-check"); overviewIcon.setAttribute("aria-hidden", "true");
+    const overviewCopy = overview.createDiv({ cls: "sv-conflict-overview-copy" }); overviewCopy.createEl("strong", { text: conflicts.length ? msg("conflict.overviewTitle", { count: conflicts.length }) : msg("conflict.emptyTitle") }); overviewCopy.createEl("p", { text: conflicts.length ? msg("conflict.desc") : msg("conflict.empty") });
+    if (conflicts.length) { const chips = this.contentEl.createDiv({ cls: "sv-conflict-summary-chips" }); const textCount = conflicts.filter((item) => item.text).length; chips.createSpan({ cls: "sv-conflict-chip is-primary", text: msg("conflict.summaryChip", { total: conflicts.length, text: textCount, binary: conflicts.length - textCount }) }); chips.createSpan({ cls: "sv-conflict-chip", text: msg("conflict.safetyChip") }); }
+    const toolbar = this.contentEl.createDiv({ cls: "sv-conflict-toolbar" }); toolbar.createSpan({ cls: "sv-conflict-toolbar-label", text: msg("conflict.listLabel", { count: conflicts.length }) }); const refresh = toolbar.createEl("button", { cls: "sv-conflict-refresh" }); setIcon(refresh, "refresh-cw"); refresh.createSpan({ text: msg("conflict.reload") }); refresh.onclick = () => { void this.render(); };
+    if (!conflicts.length) { this.contentEl.createDiv({ cls: "sv-conflict-empty" }); return; }
+    for (const [index, conflict] of conflicts.entries()) {
       const card = this.contentEl.createDiv({ cls: "sv-conflict-card" }); const head = card.createDiv({ cls: "sv-conflict-head" });
-      head.createEl("strong", { text: conflict.original }); head.createEl("span", { cls: "sv-conflict-badge", text: msg(conflict.text ? "conflict.text" : "conflict.binary") });
-      card.createDiv({ cls: "sv-conflict-path", text: `${msg("conflict.copy")}: ${conflict.copy}` });
+      const mark = head.createDiv({ cls: "sv-conflict-mark" }); setIcon(mark, conflict.text ? "file-pen-line" : "paperclip"); mark.setAttribute("aria-hidden", "true");
+      const title = head.createDiv({ cls: "sv-conflict-title" }); title.createDiv({ cls: "sv-conflict-index", text: msg("conflict.itemIndex", { index: index + 1, total: conflicts.length }) }); title.createEl("strong", { text: conflict.original });
+      head.createSpan({ cls: `sv-conflict-badge${conflict.text ? " is-text" : " is-binary"}`, text: msg(conflict.text ? "conflict.text" : "conflict.binary") });
+      const compare = card.createDiv({ cls: "sv-conflict-compare" });
+      const version = (cls: string, icon: IconName, label: string, hint: string, path: string, size: number, mtime: number): void => { const box = compare.createDiv({ cls: `sv-conflict-version ${cls}` }); const top = box.createDiv({ cls: "sv-conflict-version-head" }); const glyph = top.createSpan({ cls: "sv-conflict-version-icon" }); setIcon(glyph, icon); top.createSpan({ text: label }); box.createEl("strong", { text: path, attr: { title: path } }); box.createDiv({ cls: "sv-conflict-version-hint", text: hint }); const meta = box.createDiv({ cls: "sv-conflict-version-meta" }); meta.createSpan({ text: formatBytes(size) }); meta.createSpan({ text: formatTimestamp(new Date(mtime)) }); };
+      version("is-local", "hard-drive", msg("conflict.original"), msg("conflict.originalHint"), conflict.original, conflict.originalSize, conflict.originalMtime);
+      version("is-copy", "copy", msg("conflict.copyLabel"), msg("conflict.copyHint"), conflict.copy, conflict.copySize, conflict.copyMtime);
       const actions = card.createDiv({ cls: "sv-conflict-actions" });
-      if (conflict.text) { const merge = actions.createEl("button", { cls: "mod-cta", text: msg("conflict.merge") }); merge.onclick = () => { new MobileConflictMergeModal(this.app, this.controller, conflict.original, conflict.copy, () => { void this.render(); this.onChanged?.(); }).open(); }; }
-      const local = actions.createEl("button", { text: msg("conflict.useLocal") }); local.onclick = () => { void this.resolve(conflict, "local"); };
-      const remote = actions.createEl("button", { text: msg("conflict.useRemote") }); remote.onclick = () => { void this.resolve(conflict, "remote"); };
-      const keep = actions.createEl("button", { text: msg("conflict.keep") }); keep.onclick = async () => { keep.disabled = true; await this.controller.keepBothConflict(conflict.copy); showSyncNotice(msg("conflict.keepDone"), 6000); this.onChanged?.(); await this.render(); };
+      const action = (cls: string, icon: IconName, label: string): HTMLButtonElement => { const button = actions.createEl("button", { cls }); setIcon(button, icon); button.createSpan({ text: label }); return button; };
+      if (conflict.text) { const merge = action("mod-cta sv-conflict-action-primary", "columns-2", msg("conflict.merge")); merge.onclick = () => { new MobileConflictMergeModal(this.app, this.controller, conflict.original, conflict.copy, () => { void this.render(); this.onChanged?.(); }).open(); }; }
+      const local = action("sv-conflict-action", "hard-drive-download", msg("conflict.useLocal")); local.onclick = () => { void this.resolve(conflict, "local"); };
+      const remote = action("sv-conflict-action", "cloud-download", msg("conflict.useRemote")); remote.onclick = () => { void this.resolve(conflict, "remote"); };
+      const keep = action("sv-conflict-action is-ghost", "copy-check", msg("conflict.keep")); keep.onclick = async () => { keep.disabled = true; await this.controller.keepBothConflict(conflict.copy); showSyncNotice(msg("conflict.keepDone"), 6000); this.onChanged?.(); await this.render(); };
+      card.createDiv({ cls: "sv-conflict-safety", text: msg("conflict.footerHint") });
     }
   }
   private async resolve(conflict: { original: string; copy: string }, action: "local" | "remote"): Promise<void> { if (!window.confirm(msg("conflict.confirm"))) return; try { await this.controller.resolveConflict(conflict.original, conflict.copy, action); showSyncNotice(msg("conflict.resolved"), 6000); this.onChanged?.(); await this.render(); } catch (error) { showSyncNotice(`${msg("conflict.failed")} ${error instanceof Error ? error.message : String(error)}`, 9000); } }
@@ -409,11 +424,21 @@ class MobileConflictMergeModal extends Modal {
   onOpen(): void { this.contentEl.addClass("snapvault-sync-view", "sv-conflict-merge"); this.titleEl.setText(msg("merge.title")); void this.init(); }
   private async init(): Promise<void> {
     try {
-      const data = await this.controller.readConflict(this.original, this.copy); this.contentEl.empty(); this.titleEl.setText(msg("merge.title")); this.contentEl.createDiv({ cls: "sv-conflict-path", text: this.original });
+      const data = await this.controller.readConflict(this.original, this.copy); this.contentEl.empty(); this.titleEl.setText(msg("merge.title"));
+      const hero = this.contentEl.createDiv({ cls: "sv-merge-hero" }); const mark = hero.createDiv({ cls: "sv-merge-hero-icon" }); setIcon(mark, "git-merge"); mark.setAttribute("aria-hidden", "true"); const heroCopy = hero.createDiv({ cls: "sv-merge-hero-copy" }); heroCopy.createEl("strong", { text: msg("merge.heading") }); heroCopy.createEl("p", { text: msg("merge.guide") }); heroCopy.createDiv({ cls: "sv-merge-file", text: this.original });
+      const stats = this.contentEl.createDiv({ cls: "sv-merge-stats" });
+      const stat = (cls: string, value: number, label: string): HTMLElement => { const box = stats.createDiv({ cls: `sv-merge-stat ${cls}` }); box.createEl("strong", { text: String(value) }); box.createSpan({ text: label }); return box; };
+      const lineCount = (text: string): number => text.length ? text.split(/\r?\n/).length : 0;
+      const originalLines = stat("is-local", lineCount(data.originalText), msg("merge.lines", { chars: data.originalText.length })); stat("is-copy", lineCount(data.copyText), msg("merge.lines", { chars: data.copyText.length })); const mergedLines = stat("is-merged", lineCount(data.originalText), msg("merge.charCount", { count: data.originalText.length }));
       const grid = this.contentEl.createDiv({ cls: "sv-merge-grid" });
-      const panel = (label: string, value: string, readonly: boolean): HTMLTextAreaElement => { const box = grid.createDiv({ cls: "sv-merge-panel" }); box.createEl("label", { text: label }); const input = box.createEl("textarea", { cls: "sv-merge-text" }); input.value = value; input.readOnly = readonly; input.spellcheck = false; return input; };
-      this.originalInput = panel(msg("merge.localVersion"), data.originalText, true); this.copyInput = panel(msg("merge.conflictVersion"), data.copyText, true); this.mergedInput = panel(msg("merge.mergedVersion"), data.originalText, false);
-      const actions = this.contentEl.createDiv({ cls: "sv-conflict-actions" }); const cancel = actions.createEl("button", { text: msg("common.cancel") }); cancel.onclick = () => this.close(); this.save = actions.createEl("button", { cls: "mod-cta", text: msg("merge.save") });
+      const panel = (cls: string, icon: IconName, label: string, hint: string, value: string, readonly: boolean): HTMLTextAreaElement => { const box = grid.createDiv({ cls: `sv-merge-panel ${cls}` }); const head = box.createDiv({ cls: "sv-merge-panel-head" }); const glyph = head.createSpan({ cls: "sv-merge-panel-icon" }); setIcon(glyph, icon); head.createEl("label", { text: label }); head.createSpan({ cls: "sv-merge-panel-hint", text: hint }); const input = box.createEl("textarea", { cls: "sv-merge-text" }); input.value = value; input.readOnly = readonly; input.spellcheck = false; return input; };
+      this.originalInput = panel("is-local", "hard-drive", msg("merge.localVersion"), msg("merge.readonlyHint"), data.originalText, true);
+      this.copyInput = panel("is-copy", "copy", msg("merge.conflictVersion"), msg("merge.readonlyHint"), data.copyText, true);
+      this.mergedInput = panel("is-merged", "file-pen-line", msg("merge.mergedVersion"), msg("merge.editableHint"), data.originalText, false);
+      const updateMerged = (): void => { const value = this.mergedInput.value; mergedLines.querySelector("strong")!.setText(String(lineCount(value))); mergedLines.querySelector("span")!.setText(msg("merge.charCount", { count: value.length })); };
+      this.mergedInput.addEventListener("input", updateMerged);
+      const actions = this.contentEl.createDiv({ cls: "sv-merge-actions" }); const cancel = actions.createEl("button", { cls: "sv-merge-cancel" }); setIcon(cancel, "x"); cancel.createSpan({ text: msg("common.cancel") }); cancel.onclick = () => this.close();
+      actions.createDiv({ cls: "sv-merge-save-hint", text: msg("merge.saveHint") }); this.save = actions.createEl("button", { cls: "mod-cta sv-merge-save" }); setIcon(this.save, "check"); this.save.createSpan({ text: msg("merge.save") });
       this.save.onclick = async () => { this.save.disabled = true; try { await this.controller.resolveConflict(this.original, this.copy, "merge", this.mergedInput.value); showSyncNotice(msg("conflict.resolved"), 6000); this.onResolved(); this.close(); } catch (error) { this.save.disabled = false; showSyncNotice(`${msg("conflict.failed")} ${error instanceof Error ? error.message : String(error)}`, 9000); } };
     } catch (error) { this.contentEl.empty(); this.contentEl.createEl("p", { cls: "sv-danger", text: error instanceof Error ? error.message : String(error) }); }
   }
