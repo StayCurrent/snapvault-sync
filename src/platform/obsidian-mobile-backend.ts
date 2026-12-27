@@ -7,8 +7,10 @@ import type { MobileVaultBackend } from "./mobile-vault";
  */
 export class ObsidianMobileVaultBackend implements MobileVaultBackend {
   constructor(private readonly vault: Vault) {}
-  async listFiles(): Promise<string[]> { return this.vault.getFiles().map((file) => file.path).filter((path) => !path.startsWith(".snapvault-sync-staging/")); }
+  /** Walk the Vault adapter rather than the lagging/ordinary-only TFile index so opt-in safe config files are visible. */
+  async listFiles(): Promise<string[]> { const files: string[] = []; const walk = async (directory: string): Promise<void> => { let listing; try { listing = await this.vault.adapter.list(directory); } catch { return; } for (const file of listing.files) if (!file.startsWith(".snapvault-sync-staging/") && !file.startsWith(".snapvault-sync-local/")) files.push(file); for (const folder of listing.folders) { const name = folder.slice(folder.lastIndexOf("/") + 1); if (name === "node_modules") continue; if (name.startsWith(".") && name !== ".obsidian") continue; if (directory === ".obsidian" && ["plugins", "cache", "workspaces"].includes(name)) continue; await walk(folder); } }; await walk(""); return files; }
   async readBinary(path: string): Promise<Uint8Array> { return new Uint8Array(await this.vault.adapter.readBinary(path)); }
+  async sizeOf(path: string): Promise<number> { const stat = await this.vault.adapter.stat(path); if (!stat) throw new Error(`Missing file: ${path}`); return stat.size; }
   async writeBinary(path: string, data: Uint8Array): Promise<void> { try { const slash = path.lastIndexOf("/"); if (slash > 0) await this.ensureFolder(path.slice(0, slash)); const copy = data.slice(); await this.vault.adapter.writeBinary(path, copy.buffer as ArrayBuffer); } catch (error) { throw new Error(`Mobile write failed for "${path}": ${error instanceof Error ? error.message : String(error)}`); } }
   async exists(path: string): Promise<boolean> { return this.vault.adapter.exists(path); }
   async remove(path: string): Promise<void> { await this.vault.adapter.remove(path); }

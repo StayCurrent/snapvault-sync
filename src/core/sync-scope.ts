@@ -40,6 +40,7 @@ export function isSyncConfigPath(relativePath: string): boolean {
 export function isSyncCandidatePath(relativePath: string, includeConfig = false): boolean {
   const parts = safePathParts(relativePath);
   if (!parts) return false;
+  if (parts.some((part) => part === "node_modules")) return false;
   if (parts.every((part) => !part.startsWith("."))) return true;
   return includeConfig && isSyncConfigPath(relativePath);
 }
@@ -47,17 +48,4 @@ export function isSyncCandidatePath(relativePath: string, includeConfig = false)
 /** Keep legacy baseline/remote config entries dormant while the opt-in is off. */
 export function filterSyncEntries<T extends { path: string }>(entries: readonly T[], includeConfig = false): T[] {
   return entries.filter((entry) => isSyncCandidatePath(entry.path, includeConfig));
-}
-
-/**
- * Successful-sync baseline for the next three-way comparison. In-scope entries
- * come from the committed manifest. While config sync is off, the previous
- * config baseline stays dormant instead of adopting remote config versions that
- * were never downloaded locally.
- */
-export function nextBaselineEntries(previous: Readonly<Record<string, { hash: string; size: number }>>, committed: readonly { path: string; hash: string; size: number }[], includeConfig: boolean): Record<string, { hash: string; size: number }> {
-  const next: Record<string, { hash: string; size: number }> = {};
-  for (const entry of committed) if (isSyncCandidatePath(entry.path, includeConfig)) next[entry.path] = { hash: entry.hash, size: entry.size };
-  if (!includeConfig) for (const [path, value] of Object.entries(previous)) if (isSyncConfigPath(path)) next[path] = { hash: value.hash, size: value.size };
-  return next;
 }

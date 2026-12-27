@@ -11,6 +11,8 @@ describe("可选 .obsidian 配置同步安全范围", () => {
     expect(isSyncCandidatePath(".obsidian/app.json")).toBe(false);
     expect(isSyncCandidatePath(".obsidian/snippets/custom.css")).toBe(false);
     expect(isSyncCandidatePath(".git/config")).toBe(false);
+    expect(isSyncCandidatePath("node_modules/pkg/index.js")).toBe(false);
+    expect(isSyncCandidatePath("Notes/node_modules/pkg/index.js")).toBe(false);
     expect(isSyncCandidatePath(".trash/a.md")).toBe(false);
   });
   it("启用后仅接受 .obsidian 内的设置与展示资产白名单", () => {

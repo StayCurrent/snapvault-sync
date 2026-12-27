@@ -6,7 +6,6 @@ import { EncryptedLocalRepository } from "../src/core/encrypted-local-repo";
 import { executeLocalSync, previewLocalSync, type LocalSyncInput } from "../src/core/local-sync-executor";
 import { EncryptedRecoveryStore } from "../src/core/recovery-store";
 import type { SyncBaseline } from "../src/core/sync-plan";
-import { nextBaselineEntries } from "../src/core/sync-scope";
 
 const vaultId = "0123456789abcdef0123456789abcdef";
 const key = Uint8Array.from({ length: 32 }, (_, index) => (index * 17) & 255);
@@ -151,9 +150,27 @@ describe("本地/NAS 加密同步执行闭环", () => {
     const paused = await executeLocalSync({ ...base(), includeConfig: false, baseline: baselineOf(on.manifest.entries) });
     expect(paused.plan.actions).toEqual([]); expect(paused.manifest.entries.map((entry) => entry.path)).toEqual([".obsidian/app.json", ".obsidian/snippets/pretty.css", "note.md"]);
     expect(await read(vaultA, ".obsidian/snippets/pretty.css")).toBe("body { color: teal; }");
-    const retained = { entries: nextBaselineEntries(baselineOf(on.manifest.entries).entries, paused.manifest.entries, false) };
-    expect(retained.entries[".obsidian/snippets/pretty.css"]).toEqual(baselineOf(on.manifest.entries).entries[".obsidian/snippets/pretty.css"]);
+    const retained = { entries: paused.baselineEntries };
+    expect(retained.entries[".obsidian/snippets/pretty.css"]).toMatchObject({ ...baselineOf(on.manifest.entries).entries[".obsidian/snippets/pretty.css"], dormant: true });
     const resumed = await executeLocalSync({ ...base(), includeConfig: true, baseline: retained });
     expect(await read(vaultA, ".obsidian/snippets/pretty.css")).toBe("body { color: orange; }"); expect(resumed.plan.counts.download).toBe(1);
+  });
+  it("类型、大小与文件名过滤真实进入同步计划；排除项不删除、远端保留，重新允许后安全恢复", async () => {
+    await write(vaultA, "keep.md", "keep"); await write(vaultA, "photo.jpg", "small-image"); await write(vaultA, "asset.bin", "x".repeat(2 * 1024 * 1024 + 10)); await write(vaultA, "draft.tmp", "temp");
+    const settings = { version: 1 as const, types: { note: true, image: false, pdf: true, office: true, audio: true, video: true, archive: true, other: true }, maxFileSizeMB: 1, rules: [{ action: "exclude" as const, target: "filename" as const, mode: "wildcard" as const, pattern: "*.tmp" }] };
+    const first = await executeLocalSync({ ...base(), filter: settings, includeConfig: false });
+    expect(first.manifest.entries.map((entry) => entry.path)).toEqual(["keep.md"]); expect(first.plan.actions.map((action) => action.path)).toEqual(["keep.md"]);
+    expect(await read(vaultA, "photo.jpg")).toBe("small-image"); expect(await read(vaultA, "draft.tmp")).toBe("temp"); // filtered locally, not deleted
+    const second = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", baseline: { entries: {} }, filter: settings });
+    expect(second.manifest.entries.map((entry) => entry.path)).toEqual(["keep.md"]); expect(await read(vaultB, "keep.md")).toBe("keep");
+    await expect(fs.stat(path.join(vaultB, "photo.jpg"))).rejects.toThrow();
+    const next = { ...settings, types: { ...settings.types, image: true }, maxFileSizeMB: 5 };
+    const third = await executeLocalSync({ ...base(), baseline: { entries: first.baselineEntries }, filter: next });
+    expect(third.manifest.entries.map((entry) => entry.path)).toEqual(["asset.bin", "keep.md", "photo.jpg"]); expect(third.plan.counts.upload).toBe(2);
+    // Exclude image again: remote copy stays in the manifest, baseline is retained dormant.
+    const fourth = await executeLocalSync({ ...base(), baseline: { entries: third.baselineEntries }, filter: settings });
+    expect(fourth.manifest.entries.map((entry) => entry.path)).toEqual(["asset.bin", "keep.md", "photo.jpg"]); expect(fourth.plan.actions).toEqual([]);
+    expect(fourth.baselineEntries["photo.jpg"]).toMatchObject({ dormant: true });
+    expect(await read(vaultA, "photo.jpg")).toBe("small-image");
   });
 });

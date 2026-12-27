@@ -6,7 +6,7 @@ import { OssEncryptedRepository, type OssRecoverySummary } from "../core/oss-enc
 import { createVaultKey, fromBase64, generateSyncCode, normalizeSyncCode, unwrapVaultKey, vaultIdForCode } from "../core/sync-code";
 import type { SyncBaseline, SyncStrategy } from "../core/sync-plan";
 import { ObsidianMobileVaultBackend } from "../platform/obsidian-mobile-backend";
-import { writeMobileVaultFile } from "../platform/mobile-vault";
+import { collectMobileSyncCandidates, writeMobileVaultFile } from "../platform/mobile-vault";
 import { MOBILE_STATE_KEY_PREFIX, MobileStateStore, type MobileOssConnection, type MobileStoredState } from "../platform/mobile-state";
 import { ObsidianOssTransport } from "../platform/obsidian-oss-transport";
 import { OssRestClient } from "../targets/oss-rest-client";
@@ -16,8 +16,9 @@ import type { SyncProgress } from "../core/sync-progress";
 import { formatBytes, formatSyncProgress } from "./sync-progress-format";
 import { SyncCodeModal } from "./sync-code-qr";
 import { createSectionHeading } from "./section-heading";
+import { SyncFilterModal } from "./sync-filter-modal";
 import { decorateSyncSettingsNav } from "./sync-nav-icon";
-import { nextBaselineEntries } from "../core/sync-scope";
+import { analyzeSyncFilterCandidates, defaultSyncFilterSettings, normalizeSyncFilterSettings, type SyncFilterAnalysis, type SyncFilterSettings } from "../core/sync-filter";
 import { SyncResultModal } from "./sync-result-modal";
 import { CacheCleanupModal } from "./cache-cleanup-modal";
 import { hideSyncProgressNotice, showSyncNotice } from "./sync-notice";
@@ -64,7 +65,7 @@ export class MobileSyncController {
   get state(): MobileStoredState | null {
     const vaultId = this.vaultId; if (!vaultId) return null;
     const name = this.platform === "desktop" ? msg("runtime.auto1") : msg("runtime.auto2");
-    const defaults: MobileStoredState = { version: 1, deviceId: this.installationId, deviceName: name, baseline: { entries: {} }, confirmBeforeEverySync: true, syncConfigFolder: false, strategy: "bidirectional" };
+    const defaults: MobileStoredState = { version: 1, deviceId: this.installationId, deviceName: name, baseline: { entries: {} }, confirmBeforeEverySync: true, syncConfigFolder: false, filter: defaultSyncFilterSettings(), strategy: "bidirectional" };
     return new MobileStateStore(window.localStorage, vaultId).load(defaults);
   }
   get store(): MobileStateStore | null { return this.vaultId ? new MobileStateStore(window.localStorage, this.vaultId) : null; }
@@ -103,7 +104,9 @@ export class MobileSyncController {
     return { code: code ?? "", state, repo, key, cred };
   }
   private assertStrategyAllowed(state: MobileStoredState, strategy: SyncStrategy): void { if (state.newDevice && strategy === "local-to-remote") throw new Error(msg("strategyGuide.newDeviceRestricted")); }
-  async preview(strategy: SyncStrategy): Promise<MobileOssPreview> { const { key, state, repo } = await this.unlocked(); this.assertStrategyAllowed(state, strategy); return previewMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true }); }
+  async preview(strategy: SyncStrategy): Promise<MobileOssPreview> { const { key, state, repo } = await this.unlocked(); this.assertStrategyAllowed(state, strategy); return previewMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true, filter: normalizeSyncFilterSettings(state.filter) }); }
+  /** Live metadata-only calculation for the local filter editor. No hashes, uploads or writes. */
+  async analyzeFilter(settings: SyncFilterSettings, includeConfig = this.state?.syncConfigFolder === true): Promise<SyncFilterAnalysis> { return analyzeSyncFilterCandidates(await collectMobileSyncCandidates(this.backend), normalizeSyncFilterSettings(settings), includeConfig); }
   async sync(strategy: SyncStrategy, signal: AbortSignal, onProgress?: (progress: SyncProgress) => void, abort?: () => void): Promise<MobileOssSyncResult> {
     const { key, state, repo } = await this.unlocked();
     this.assertStrategyAllowed(state, strategy);
@@ -112,11 +115,11 @@ export class MobileSyncController {
     const guard = async (): Promise<void> => { const devices = await repo.listDevices(key); if (!devices.some((item) => item.deviceId === state.deviceId)) { revoked = true; abort?.(); throw new Error(msg("device.revoked")); } };
     try {
       watchdog = window.setInterval(() => { if (checking) return; checking = true; void guard().catch(() => {}).finally(() => { checking = false; }); }, 1200);
-      const result = await executeMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true, signal, platform: this.platform, onProgress, assertCommitAllowed: guard });
+      const result = await executeMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true, filter: normalizeSyncFilterSettings(state.filter), signal, platform: this.platform, onProgress, assertCommitAllowed: guard });
       // The main head is already committed here. Persist local success state first;
       // device-presence bookkeeping is best-effort and must never turn a committed sync into a reported failure.
       const now = new Date();
-      state.baseline = { entries: nextBaselineEntries(state.baseline.entries, result.manifest.entries, state.syncConfigFolder === true) };
+      state.baseline = { entries: result.baselineEntries };
       state.newDevice = false;
       state.history = appendSyncHistory(state.history, { at: now.toISOString(), strategy, status: "success", deviceName: state.deviceName, upload: result.uploaded, download: result.downloaded, deletedLocal: result.deletedLocal, deletedRemote: result.deletedRemote, conflicts: result.conflictCopies.length });
       state.lastSuccessAt = now.toISOString(); this.saveState(state);
@@ -258,7 +261,7 @@ class MobileSyncTab extends PluginSettingTab {
     const actionArea = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); createSectionHeading(actionArea, msg("zone.action"), "snapvault-sync-zone-title");
     renderOperationPanel(actionArea, { strategy: state.strategy, allowedStrategies: state.newDevice ? ["bidirectional", "remote-to-local"] : undefined, onStrategy: (next) => { state.strategy = next; this.c.saveState(state); }, onSync: () => { void this.triggerSync(state); } });
     const config = containerEl.createDiv({ cls: "snapvault-sync-zone snapvault-sync-config" }); createSectionHeading(config, msg("zone.config"), "snapvault-sync-zone-title");
-    new Setting(config).setName(msg("configSync.label")).setDesc(msg("configSync.desc")).addToggle((t) => t.setValue(state.syncConfigFolder === true).onChange((v) => { state.syncConfigFolder = v; this.c.saveState(state); }));
+    new Setting(config).setName(msg("filterUi.open")).setDesc(msg("filterUi.openDesc")).addButton((b) => b.setButtonText(msg("filterUi.openButton")).onClick(() => { new SyncFilterModal({ app: this.app, initial: normalizeSyncFilterSettings(state.filter), includeConfig: state.syncConfigFolder === true, analyze: (settings, includeConfig) => this.c.analyzeFilter(settings, includeConfig), onSave: (settings, includeConfig) => { state.filter = settings; state.syncConfigFolder = includeConfig; this.c.saveState(state); this.display(); } }).open(); }));
     new Setting(config).setName(msg("runtime.auto118")).setDesc(msg("runtime.auto119")).addToggle((t) => t.setValue(state.confirmBeforeEverySync).onChange((v) => { state.confirmBeforeEverySync = v; this.c.saveState(state); }));
     new Setting(config).addButton((b) => b.setButtonText(msg("runtime.auto121")).setWarning().onClick(async () => { await this.c.disconnect(); this.display(); }));
     new Setting(config).setName(msg("mobile.recoveryOpen")).setDesc(msg("mobile.recoverySettingsDesc")).addButton((b) => b.setButtonText(msg("mobile.recoveryOpen")).onClick(() => { new MobileRecoveryModal(this.app, this.c).open(); }));

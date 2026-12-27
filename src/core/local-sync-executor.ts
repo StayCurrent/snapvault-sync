@@ -5,11 +5,11 @@ import type { OssEncryptedRepository } from "./oss-encrypted-repo";
 import { createSyncManifest, type SyncManifest, type SyncTombstone } from "./sync-protocol";
 import { planSync, type SyncAction, type SyncBaseline, type SyncEntry, type SyncPlan, type SyncStrategy } from "./sync-plan";
 import { LocalSyncTransaction } from "./sync-transaction";
-import { scanSyncVault, type ScannedSyncFile } from "./vault-fs";
+import { scanSyncVaultWithFilter, type ScannedSyncFile } from "./vault-fs";
 import { TransferScheduler } from "./transfer-scheduler";
 import { userError } from "../i18n/errors";
 import type { SyncProgress } from "./sync-progress";
-import { filterSyncEntries, isSyncCandidatePath } from "./sync-scope";
+import { activeBaselineEntries, compileSyncFilter, defaultSyncFilterSettings, nextFilteredBaseline, type SyncFilterCandidate, type SyncFilterSettings } from "./sync-filter";
 
 /** 本地同步预检结果；真正执行前必须再次读取，若远端已变化则拒绝提交。 */
 export interface LocalSyncPreview {
@@ -17,6 +17,7 @@ export interface LocalSyncPreview {
   local: ScannedSyncFile[];
   remote: SyncEntry[];
   head: SyncManifest | null;
+  candidates: SyncFilterCandidate[];
 }
 export interface LocalSyncInput {
   vaultRoot: string;
@@ -27,6 +28,8 @@ export interface LocalSyncInput {
   baseline: SyncBaseline;
   /** Opt-in safe .obsidian subset. Defaults to off, preserving legacy behavior. */
   includeConfig?: boolean;
+  /** Local-only type/size/name filtering; defaults preserve all ordinary files. */
+  filter?: SyncFilterSettings;
   now?: Date;
   signal?: AbortSignal;
   /** 提交前复核设备仍在授权列表；被踢下线时抛错并触发事务回滚。 */
@@ -39,6 +42,8 @@ export interface LocalSyncResult {
   manifest: SyncManifest;
   plan: SyncPlan;
   conflictCopies: string[];
+  /** Safe dormant-aware baseline to persist only after the main head committed. */
+  baselineEntries: Record<string, { hash: string; size: number; dormant?: boolean }>;
 }
 
 function byPath(entries: SyncEntry[]): Map<string, SyncEntry> {
@@ -74,11 +79,14 @@ export function conflictCopyPath(original: string, now: Date, deviceId: string, 
 export async function previewLocalSync(input: LocalSyncInput): Promise<LocalSyncPreview> {
   input.signal?.throwIfAborted();
   const includeConfig = input.includeConfig === true;
-  const local = await scanSyncVault(input.vaultRoot, input.signal, includeConfig);
+  const filter = compileSyncFilter(input.filter ?? defaultSyncFilterSettings(), includeConfig);
+  const scanned = await scanSyncVaultWithFilter(input.vaultRoot, input.signal, includeConfig, filter.settings);
+  const local = scanned.files;
+  const localSizes = new Map(scanned.candidates.map((candidate) => [candidate.path, candidate.size]));
   const head = await input.repo.readMainHead(input.key);
-  const remote = filterSyncEntries(head?.entries ?? [], includeConfig);
-  const baseline: SyncBaseline = { entries: Object.fromEntries(filterSyncEntries(Object.entries(input.baseline.entries).map(([path, value]) => ({ path, ...value })), includeConfig).map(({ path, ...value }) => [path, value])) };
-  return { plan: planSync(input.strategy, stripLocal(local), remote, baseline), local, remote, head };
+  const remote = (head?.entries ?? []).filter((entry) => filter.evaluate(entry.path, entry.size).included);
+  const baseline: SyncBaseline = { entries: activeBaselineEntries(input.baseline.entries, filter, localSizes, new Map(remote.map((entry) => [entry.path, entry.size]))) };
+  return { plan: planSync(input.strategy, stripLocal(local), remote, baseline), local, remote, head, candidates: scanned.candidates };
 }
 
 /**
@@ -97,9 +105,11 @@ export async function executeLocalSync(input: LocalSyncInput): Promise<LocalSync
   const localMap = new Map(preview.local.map((entry) => [entry.path, entry]));
   const remoteMap = byPath(preview.remote);
   const desiredLocal = new Map<string, ScannedSyncFile>(preview.local.map((entry) => [entry.path, entry]));
-  // Config entries are dormant while the option is off: preserve them in the new head but never plan them.
+  // Filtered-out/config-disabled remote entries are dormant: preserve them in the new head but never plan them.
   const includeConfig = input.includeConfig === true;
-  const desiredRemote = byPath([...preview.remote, ...(head?.entries ?? []).filter((entry) => !isSyncCandidatePath(entry.path, includeConfig))]);
+  const filter = compileSyncFilter(input.filter ?? defaultSyncFilterSettings(), includeConfig);
+  const localSizes = new Map(preview.candidates.map((candidate) => [candidate.path, candidate.size]));
+  const desiredRemote = byPath([...preview.remote, ...(head?.entries ?? []).filter((entry) => !filter.evaluate(entry.path, entry.size).included)]);
   const tombstones: Record<string, SyncTombstone> = { ...(head?.tombstones ?? {}) };
   const tx = new LocalSyncTransaction(input.vaultRoot, input.signal, input.recycleOriginal, includeConfig);
   const conflictCopies: string[] = [];
@@ -237,5 +247,5 @@ export async function executeLocalSync(input: LocalSyncInput): Promise<LocalSync
     await input.repo.publishMainHead(input.key, manifest);
   });
   input.onProgress?.({ phase: "done", completed: 1, total: 1, bytes: 0, totalBytes: 0 });
-  return { manifest, plan, conflictCopies };
+  return { manifest, plan, conflictCopies, baselineEntries: nextFilteredBaseline(input.baseline.entries, manifest.entries, filter, localSizes) };
 }

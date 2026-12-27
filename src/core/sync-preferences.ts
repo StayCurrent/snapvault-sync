@@ -1,6 +1,7 @@
 import { msg } from "../i18n";
 import type { SyncStrategy } from "./sync-plan";
 import type { SyncPlatform } from "./transfer-scheduler";
+import { defaultSyncFilterSettings, normalizeSyncFilterSettings, type SyncFilterSettings } from "./sync-filter";
 
 /** 0.1.0 本地偏好；不包含访问密钥或恢复码，秘密由本机安全存储单独管理。 */
 export interface SyncPreferences {
@@ -9,6 +10,8 @@ export interface SyncPreferences {
   confirmBeforeEverySync: boolean;
   /** Opt-in safe subset of .obsidian (settings and presentation assets). Off by default. */
   syncConfigFolder: boolean;
+  /** Local-only file filtering policy. Defaults retain all ordinary files. */
+  filter: SyncFilterSettings;
   retentionDays: 7;
   autoConcurrency: boolean;
   maxConcurrency: number;
@@ -21,6 +24,7 @@ export function defaultSyncPreferences(platform: SyncPlatform): SyncPreferences 
     strategy: "bidirectional",
     confirmBeforeEverySync: true,
     syncConfigFolder: false,
+    filter: defaultSyncFilterSettings(),
     retentionDays: 7,
     autoConcurrency: true,
     maxConcurrency: platform === "desktop" ? 8 : 4,
@@ -45,6 +49,7 @@ export function normalizeSyncPreferences(raw: unknown, platform: SyncPlatform): 
     // 若旧配置显式设为 false 则保留；其他非布尔值仍以确认开启为安全默认。
     confirmBeforeEverySync: input.confirmBeforeEverySync === false ? false : true,
     syncConfigFolder: input.syncConfigFolder === true,
+    filter: normalizeSyncFilterSettings(input.filter),
     retentionDays: 7,
     autoConcurrency: input.autoConcurrency === false ? false : true,
     maxConcurrency: typeof input.maxConcurrency === "number" && Number.isFinite(input.maxConcurrency)

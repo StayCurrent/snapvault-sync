@@ -2,7 +2,7 @@ import type { OssEncryptedRepository } from "./oss-encrypted-repo";
 import type { SyncBaseline, SyncEntry, SyncStrategy } from "./sync-plan";
 import { planSync } from "./sync-plan";
 import type { MobileVaultBackend, MobileVaultFile } from "../platform/mobile-vault";
-import { scanMobileVault } from "../platform/mobile-vault";
+import { scanMobileVaultWithFilter } from "../platform/mobile-vault";
 import { TransferScheduler } from "./transfer-scheduler";
 import { createSyncManifest, type SyncManifest, type SyncTombstone } from "./sync-protocol";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -10,7 +10,7 @@ import { toHex } from "./sync-code";
 import { MobileSyncTransaction } from "./mobile-sync-transaction";
 import { userError } from "../i18n/errors";
 import type { SyncProgress } from "./sync-progress";
-import { filterSyncEntries, isSyncCandidatePath } from "./sync-scope";
+import { activeBaselineEntries, compileSyncFilter, defaultSyncFilterSettings, nextFilteredBaseline, type SyncFilterSettings } from "./sync-filter";
 
 export interface MobileOssSyncInput {
   backend: MobileVaultBackend;
@@ -21,6 +21,8 @@ export interface MobileOssSyncInput {
   baseline: SyncBaseline;
   /** Opt-in safe .obsidian subset. Defaults to off. */
   includeConfig?: boolean;
+  /** Local-only content type/size/name filtering; defaults preserve all ordinary files. */
+  filter?: SyncFilterSettings;
   signal?: AbortSignal;
   /** 提交前复核设备仍在授权列表；在途被移除则拒绝发布并回滚。 */
   assertCommitAllowed?: () => Promise<void>;
@@ -28,7 +30,7 @@ export interface MobileOssSyncInput {
   platform?: "desktop" | "mobile";
   onProgress?: (progress: SyncProgress) => void;
 }
-export interface MobileOssSyncResult { manifest: SyncManifest; uploaded: number; downloaded: number; deletedLocal: number; deletedRemote: number; conflictCopies: string[]; }
+export interface MobileOssSyncResult { manifest: SyncManifest; uploaded: number; downloaded: number; deletedLocal: number; deletedRemote: number; conflictCopies: string[]; baselineEntries: Record<string, { hash: string; size: number; dormant?: boolean }>; }
 
 /** 冲突文件名的安全生成；移动端无 Node path，使用纯字符串 POSIX 规则。 */
 function conflictPath(original: string, now: Date, deviceId: string, existing: Set<string>): string {
@@ -51,19 +53,22 @@ function conflictPath(original: string, now: Date, deviceId: string, existing: S
 export async function executeMobileOssSync(input: MobileOssSyncInput): Promise<MobileOssSyncResult> {
   const now = input.now ?? new Date(); input.signal?.throwIfAborted();
   const includeConfig = input.includeConfig === true;
-  const local = await scanMobileVault(input.backend, input.signal, includeConfig);
+  const filter = compileSyncFilter(input.filter ?? defaultSyncFilterSettings(), includeConfig);
+  const scanned = await scanMobileVaultWithFilter(input.backend, input.signal, includeConfig, filter.settings);
+  const local = scanned.files;
+  const localSizes = new Map(scanned.candidates.map((candidate) => [candidate.path, candidate.size]));
   const head = await input.repo.readMainHead(input.key);
   const allRemote = head?.entries ?? [];
-  const remote = filterSyncEntries(allRemote, includeConfig);
+  const remote = allRemote.filter((entry) => filter.evaluate(entry.path, entry.size).included);
   // 手机在每次手动同步开始时清理超过 7 天的共享恢复区项目。
   await input.repo.purgeRecovery(input.key, now);
   const localEntries: SyncEntry[] = local.map(({ objectDigest, ...entry }) => entry);
-  const baseline: SyncBaseline = { entries: Object.fromEntries(filterSyncEntries(Object.entries(input.baseline.entries).map(([path, value]) => ({ path, ...value })), includeConfig).map(({ path, ...value }) => [path, value])) };
+  const baseline: SyncBaseline = { entries: activeBaselineEntries(input.baseline.entries, filter, localSizes, new Map(remote.map((entry) => [entry.path, entry.size]))) };
   const plan = planSync(input.strategy, localEntries, remote, baseline);
   const localMap = new Map(local.map((entry) => [entry.path, entry]));
   const remoteMap = new Map(remote.map((entry) => [entry.path, entry]));
   // Keep opt-out config entries dormant in the next head; never plan or delete them.
-  const desiredRemote = new Map([...remoteMap.values(), ...allRemote.filter((entry) => !isSyncCandidatePath(entry.path, includeConfig))].map((entry) => [entry.path, entry]));
+  const desiredRemote = new Map([...remoteMap.values(), ...allRemote.filter((entry) => !filter.evaluate(entry.path, entry.size).included)].map((entry) => [entry.path, entry]));
   const tombstones: Record<string, SyncTombstone> = { ...(head?.tombstones ?? {}) };
   const transaction = new MobileSyncTransaction(input.backend, input.signal, includeConfig);
   const conflictCopies: string[] = []; const uploaded = new Set<string>(); const downloaded = new Set<string>(); let deletedLocal = 0; let deletedRemote = 0;
@@ -114,5 +119,5 @@ export async function executeMobileOssSync(input: MobileOssSyncInput): Promise<M
   // 本地应用完成后通过条件写发布主 head；发布失败/取消会由持久化事务回滚本地。
     await transaction.commit(async () => { input.onProgress?.({ phase: "publishing", completed: 0, total: 1, bytes: 0, totalBytes: 0 }); input.signal?.throwIfAborted(); await input.assertCommitAllowed?.(); input.signal?.throwIfAborted(); await input.repo.publishMainHead(input.key, manifest); });
   input.onProgress?.({ phase: "done", completed: 1, total: 1, bytes: 0, totalBytes: 0 });
-  return { manifest, uploaded: uploaded.size, downloaded: downloaded.size, deletedLocal, deletedRemote, conflictCopies };
+  return { manifest, uploaded: uploaded.size, downloaded: downloaded.size, deletedLocal, deletedRemote, conflictCopies, baselineEntries: nextFilteredBaseline(input.baseline.entries, manifest.entries, filter, localSizes) };
 }

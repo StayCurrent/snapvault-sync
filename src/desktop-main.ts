@@ -11,18 +11,19 @@ import { defaultSyncPreferences, normalizeSyncPreferences, type SyncPreferences 
 import { buildDeviceInfo } from "./core/device-identity";
 import { SNAPVAULT_SYNC_ICON, SYNC_ICON_ID } from "./ui/brand";
 import { EncryptedRecoveryStore, RECOVERY_RETENTION_MS, type RecoverySummary } from "./core/recovery-store";
-import { writeFileAtomic } from "./core/vault-fs";
+import { collectSyncVaultCandidates, writeFileAtomic } from "./core/vault-fs";
 import { MobileSyncTransaction } from "./core/mobile-sync-transaction";
 import { ObsidianMobileVaultBackend } from "./platform/obsidian-mobile-backend";
 import { localizeSyncDom, resolveSyncLanguage, setSyncLanguage } from "./i18n";
 import { HostPairingModal, mountMobileSync, type MobileSyncController } from "./ui/mobile-sync-app";
 import { LocalPairingStore } from "./core/local-pairing-store";
-import { nextBaselineEntries } from "./core/sync-scope";
+import { analyzeSyncFilterCandidates, normalizeSyncFilterSettings, type SyncFilterAnalysis, type SyncFilterSettings } from "./core/sync-filter";
 import { consumePairing, createPairingOffer, receivePairingKey, requestPairing, type HostPairingSession } from "./core/pairing";
 import { formatSyncProgress } from "./ui/sync-progress-format";
 import { renderDeviceDisclosure } from "./ui/device-disclosure";
 import { SyncCodeModal } from "./ui/sync-code-qr";
 import { createSectionHeading } from "./ui/section-heading";
+import { SyncFilterModal } from "./ui/sync-filter-modal";
 import { decorateSyncSettingsNav } from "./ui/sync-nav-icon";
 import { SyncResultModal } from "./ui/sync-result-modal";
 import { renderSyncHero } from "./ui/sync-hero";
@@ -168,10 +169,11 @@ export default class SnapVaultSyncPlugin extends Plugin {
   }
   async preview(strategy: SyncStrategy): Promise<LocalSyncPreview> {
     const { key, repo } = await this.unlock();
-    return previewLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, includeConfig: this.data.preferences.syncConfigFolder === true });
+    return previewLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, includeConfig: this.data.preferences.syncConfigFolder === true, filter: normalizeSyncFilterSettings(this.data.preferences.filter) });
   }
   async listDevices(): Promise<Array<{ deviceId: string; name: string; platform: "desktop" | "mobile"; joinedAt: string; lastSeenAt: string }>> { const { key, repo } = await this.unlock(); return (await repo.listDevices(key)).filter((device) => device.pendingActivation !== true && !device.revokedAt).map((device) => device.deviceId === this.data.deviceId ? { ...device, name: this.data.preferences.deviceName } : device); }
   async disconnectLocal(): Promise<void> { this.app.secretStorage.setSecret(CODE_SECRET, ""); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, ""); this.data.targetRoot = ""; delete this.data.localVaultId; this.data.baseline = { entries: {} }; delete this.data.lastSuccessAt; this.data.history = []; await this.save(); }
+  async analyzeFilter(settings: SyncFilterSettings, includeConfig = this.data.preferences.syncConfigFolder === true): Promise<SyncFilterAnalysis> { return analyzeSyncFilterCandidates(await collectSyncVaultCandidates(this.vaultRoot), normalizeSyncFilterSettings(settings), includeConfig); }
   async checkLocalAuthorization(): Promise<boolean> { try { await this.unlock(); return true; } catch (error) { if (error instanceof Error && error.message === msg("device.revoked")) return false; throw error; } }
   async removeDevice(deviceId: string): Promise<void> { if (deviceId === this.data.deviceId) throw new Error(msg("devices.removeFailed")); const { key, repo } = await this.unlock(); await repo.removeDevice(key, deviceId); }
   async clearCache(): Promise<number> { const { key, repo } = await this.unlock(); return repo.purgeOrphanObjects(key); }
@@ -190,11 +192,11 @@ export default class SnapVaultSyncPlugin extends Plugin {
       const { key, repo } = await this.unlock();
       const guard = async (): Promise<void> => { const devices = await repo.listDevices(key); if (!devices.some((item) => item.deviceId === this.data.deviceId)) { revoked = true; controller.abort(); throw new Error(msg("device.revoked")); } };
       watchdog = window.setInterval(() => { if (checking) return; checking = true; void guard().catch(() => {}).finally(() => { checking = false; }); }, 1200);
-      const result = await executeLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, includeConfig: this.data.preferences.syncConfigFolder === true, signal: controller.signal, assertCommitAllowed: guard, onProgress: (value) => { updateProgress(value); updateLiveSyncProgress(value); },
+      const result = await executeLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, includeConfig: this.data.preferences.syncConfigFolder === true, filter: normalizeSyncFilterSettings(this.data.preferences.filter), signal: controller.signal, assertCommitAllowed: guard, onProgress: (value) => { updateProgress(value); updateLiveSyncProgress(value); },
         recycleOriginal: async (relativePath) => { const file = this.app.vault.getAbstractFileByPath(relativePath); if (file instanceof TFile) await this.app.vault.trash(file, true); } });
       completed = true;
       const now = new Date();
-      this.data.baseline = { entries: nextBaselineEntries(this.data.baseline.entries, result.manifest.entries, this.data.preferences.syncConfigFolder === true) };
+      this.data.baseline = { entries: result.baselineEntries };
       this.data.history = appendSyncHistory(this.data.history, { at: now.toISOString(), strategy, status: "success", deviceName: this.data.preferences.deviceName, upload: result.plan.counts.upload, download: result.plan.counts.download, deletedLocal: result.plan.counts["delete-local"], deletedRemote: result.plan.counts["delete-remote"], conflicts: result.conflictCopies.length });
       this.data.lastSuccessAt = now.toISOString(); await this.save();
       try { await guard(); const existing = (await repo.listDevices(key)).find((item) => item.deviceId === this.data.deviceId); if (existing) await repo.putDevice(key, { ...existing, name: this.data.preferences.deviceName, lastSeenAt: now.toISOString(), appVersion: this.manifest.version, activatedAt: existing.activatedAt ?? now.toISOString(), pendingActivation: false }); } catch { /* main head is already committed; presence refresh is best-effort */ }
@@ -307,7 +309,7 @@ class SyncHomeTab extends PluginSettingTab {
     renderOperationPanel(actionArea, { strategy: this.plugin.data.preferences.strategy, onStrategy: async (next) => { this.plugin.data.preferences.strategy = next; await this.plugin.save(); }, onSync: () => { void this.triggerSync(); } });
     const config = this.root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-config" }); createSectionHeading(config, msg("zone.config"), "snapvault-sync-zone-title");
     new Setting(config).addButton((b) => b.setButtonText(msg("runtime.auto121")).setWarning().onClick(async () => { await this.plugin.disconnectLocal(); this.display(); }));
-    new Setting(config).setName(msg("configSync.label")).setDesc(msg("configSync.desc")).addToggle((t) => t.setValue(this.plugin.data.preferences.syncConfigFolder === true).onChange(async (v) => { this.plugin.data.preferences.syncConfigFolder = v; await this.plugin.save(); }));
+    new Setting(config).setName(msg("filterUi.open")).setDesc(msg("filterUi.openDesc")).addButton((b) => b.setButtonText(msg("filterUi.openButton")).onClick(() => { new SyncFilterModal({ app: this.plugin.app, initial: normalizeSyncFilterSettings(this.plugin.data.preferences.filter), includeConfig: this.plugin.data.preferences.syncConfigFolder === true, analyze: (settings, includeConfig) => this.plugin.analyzeFilter(settings, includeConfig), onSave: async (settings, includeConfig) => { this.plugin.data.preferences.filter = settings; this.plugin.data.preferences.syncConfigFolder = includeConfig; await this.plugin.save(); this.display(); } }).open(); }));
     new Setting(config).setName(msg("runtime.auto55")).setDesc(msg("runtime.auto56")).addToggle((t) => t.setValue(this.plugin.data.preferences.confirmBeforeEverySync).onChange(async (v) => { this.plugin.data.preferences.confirmBeforeEverySync = v; await this.plugin.save(); }));
     new Setting(config).setName(msg("runtime.auto57")).setDesc(msg("runtime.auto58")).addButton((b) => b.setButtonText(msg("runtime.auto59")).onClick(() => { new RecoveryModal(this.plugin).open(); }));
     new Setting(config).setName(msg("history.open")).setDesc(msg("history.desc")).addButton((b) => b.setButtonText(msg("history.open")).onClick(() => { new SyncHistoryModal(this.app, this.plugin.data.history ?? []).open(); }));

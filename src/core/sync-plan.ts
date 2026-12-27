@@ -10,7 +10,8 @@ export interface SyncEntry {
 
 /** One path from the last successful sync. Its hash is the common ancestor. */
 export interface SyncBaseline {
-  entries: Record<string, { hash: string; size: number }>;
+  /** dormant means the path was outside the local filter scope; it is never used for delete inference until re-entry. */
+  entries: Record<string, { hash: string; size: number; dormant?: boolean }>;
 }
 
 export type SyncActionKind = "upload" | "download" | "delete-local" | "delete-remote" | "conflict";

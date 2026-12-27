@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.16 — 2026-12-27
+
+### Local sync scope and filtering
+- New per-device **Sync scope and filtering** editor opened from the settings page; defaults keep all ordinary file types, no size limit and no path rules.
+- File-type cards for notes, images, PDF, Office, audio, video, archives and other files; optional single-file size limit with 10/50/100 MB presets and custom value.
+- Rule builder for exclude/include-only, filename/relative-path, wildcard/contains/exact/advanced regex. Exclusions beat includes; include-only rules form a whitelist within enabled categories.
+- Every rule is validated separately (empty/too long/invalid regex/filename path separator/max 100 per action); invalid drafts cannot be saved.
+- Live metadata-only estimate shows included file count, raw category counts, per-reason totals and per-rule hits; read-only rule tester explains a sample path and size.
+- Rules are local-only and apply on the next sync. Filtered-out remote entries are preserved dormant; size/type/rule-excluded files never look like deletions.
+- Dormant baseline entries support safe re-entry: missing-side cases upload/download instead of propagating deletions; both sides still existing use the old baseline for three-way comparison.
+- Shared pure-Web engine used by desktop local/NAS and OSS/mobile; desktop metadata uses fs.stat, mobile uses Vault adapter stat/list including safe .obsidian. Always excludes node_modules, internal areas and unsafe config paths.
+- Approved interactive UI prototype and screenshots kept under docs/prototypes/filter-ui-v1.
+
 ## 1.0.15 — 2026-12-27
 
 ### Optional configuration sync

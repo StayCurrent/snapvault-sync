@@ -21,6 +21,9 @@ English diagram: [architecture-en.svg](assets/architecture-en.svg)
 ### 可选配置同步（默认关闭）
 
 默认忽略所有以 `.` 开头的路径。只有用户在对应同步源勾选“同步 Obsidian 配置文件（.obsidian）”后，扫描器才接受安全白名单：`.obsidian/*.json`（排除 `workspace*.json`、`types.json` 等）以及 `snippets/*.css`、`themes/` 的样式与静态资源、`icons/` 的 SVG/PNG。`.obsidian/plugins/` 下的插件代码和 data.json、缓存、密钥、脚本、嵌套隐藏目录始终不参与。同步计划会按开关过滤本地、远端与旧基线；关闭时远端配置条目和旧配置基线保持休眠，不触发删除或覆盖，重新开启后再做三方比较。写入事务仅在该开关启用时允许写入白名单配置路径。
+### 本机同步范围与过滤（1.0.16）
+
+每条同步先用本机过滤策略判定：文件类型（笔记、图片、PDF、Office、音频、视频、压缩包、其他）、单文件大小上限、文件名／相对路径规则。规则支持排除或仅包含；排除优先，包含规则非空时仅允许同时满足类型且命中包含规则的路径。隐藏内部路径与 `node_modules` 永远不可被覆盖。被过滤的远端条目继续保留在加密主清单中；本地旧基线保存为 `dormant`，重新纳入时不以旧基线推断删除，只有一侧存在时补齐，两侧都存在才进行三方比较。试算仅读取路径与大小元数据。
 ### 一次同步
 
 1. **扫描**：桌面扫描本地目录；移动端通过 Vault 后端读取文件。
@@ -63,6 +66,10 @@ OSS 与本地/NAS 都使用 `PairingStore`：读取／写入／列举／删除�
 1.x 为协作式软撤销：从授权列表删除记录（OSS 删除失败时写加密 `revokedAt` 标记）。设备在同步、移除操作、加载授权页或刷新设备列表时检查自身记录；一旦缺失立即进入“已移出同步库”页，只保留重新输入一次性码。其他设备下次读取列表时不再显示已吊销记录。强撤销与密钥轮换留待 2.0。
 
 ## English
+### Local filters (1.0.16)
+
+Each sync first applies local rules: file category, per-file size limit, and filename/path exclude or include-only rules. Exclusions win; include rules form a whitelist within enabled categories; hidden internals and node_modules can never be overridden. Filtered remote entries remain in the encrypted manifest and previous baselines stay dormant. Re-entering paths never propagate a deletion inferred from stale baseline: one-sided copies upload/download safely, while two-sided content uses the old baseline for three-way comparison. Live estimation reads metadata only.
+
 ### Optional configuration sync (off by default)
 
 Hidden paths are ignored by default. After the user enables configuration sync for a source, only a safe subset is accepted: .obsidian/*.json core settings (excluding workspace*.json, 	ypes.json, caches), .obsidian/snippets/*.css, theme CSS/static assets under .obsidian/themes/, and SVG/PNG icons. Plugin code and data.json under .obsidian/plugins/, caches, secrets, scripts, nested hidden paths and executable files are always excluded. Local, remote and baseline entries are filtered per option; while off, prior remote config and the previous config baseline stay dormant without deletes or overwrites. The write transaction allows whitelisted config paths only when opted in.

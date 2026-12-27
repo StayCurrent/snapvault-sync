@@ -5,6 +5,7 @@ import { toHex } from "./sync-code";
 import type { SyncEntry } from "./sync-plan";
 import { CONFIG_FOLDER, isSyncCandidatePath } from "./sync-scope";
 export { isSyncCandidatePath } from "./sync-scope";
+import { compileSyncFilter, defaultSyncFilterSettings, type SyncFilterCandidate, type SyncFilterSettings } from "./sync-filter";
 
 export type SyncFileKind = "note" | "attachment";
 const NOTE_EXTENSIONS = new Set([".md", ".canvas"]);
@@ -29,8 +30,10 @@ export async function hashFileBytes(root: string, relativePath: string, signal?:
  * Desktop-only scanner for notes and attachments. It never follows symlinks
  * and skips every dot-prefixed file/directory (including .obsidian/.trash/.git).
  */
-export async function scanSyncVault(root: string, signal?: AbortSignal, includeConfig = false): Promise<ScannedSyncFile[]> {
+export async function scanSyncVaultWithFilter(root: string, signal?: AbortSignal, includeConfig = false, filterSettings: SyncFilterSettings = defaultSyncFilterSettings()): Promise<{ files: ScannedSyncFile[]; candidates: SyncFilterCandidate[] }> {
   const output: ScannedSyncFile[] = [];
+  const candidates: SyncFilterCandidate[] = [];
+  const filter = compileSyncFilter(filterSettings, includeConfig);
   async function walk(directory: string, relativeDir: string): Promise<void> {
     signal?.throwIfAborted();
     const entries = await fs.readdir(directory, { withFileTypes: true });
@@ -41,18 +44,51 @@ export async function scanSyncVault(root: string, signal?: AbortSignal, includeC
       const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
       const absolute = path.join(directory, entry.name);
       if (entry.isDirectory()) {
+        if (entry.name === "node_modules") continue;
         if (entry.name.startsWith(".") && !(includeConfig && relativeDir === "" && entry.name === CONFIG_FOLDER)) continue;
         if (includeConfig && relativeDir === CONFIG_FOLDER && ["plugins", "cache", "workspaces"].includes(entry.name)) continue;
         await walk(absolute, relative);
       } else if (entry.isFile()) {
-        if (!isSyncCandidatePath(relative, includeConfig)) continue;
-        const [data, stat] = await Promise.all([fs.readFile(absolute, { signal }), fs.stat(absolute)]);
+        if (!isSyncCandidatePath(relative, false) && !isCandidateConfig(relative)) continue;
+        const stat = await fs.stat(absolute);
+        candidates.push({ path: relative, size: stat.size });
+        if (!filter.evaluate(relative, stat.size).included) continue;
+        const data = await fs.readFile(absolute, { signal });
         output.push({ path: relative, hash: toHex(sha256(new Uint8Array(data))), size: data.byteLength, mtimeMs: stat.mtimeMs, kind: classifySyncFile(relative) });
       }
     }
   }
   await walk(root, "");
-  return output.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  return { files: output.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0), candidates };
+}
+
+function isCandidateConfig(path: string): boolean { return path === CONFIG_FOLDER || path.startsWith(`${CONFIG_FOLDER}/`); }
+
+export async function scanSyncVault(root: string, signal?: AbortSignal, includeConfig = false, filterSettings?: SyncFilterSettings): Promise<ScannedSyncFile[]> {
+  return (await scanSyncVaultWithFilter(root, signal, includeConfig, filterSettings ?? defaultSyncFilterSettings())).files;
+}
+
+/** Metadata-only listing for live filter trial; no file content is read or hashed. */
+export async function collectSyncVaultCandidates(root: string, signal?: AbortSignal): Promise<SyncFilterCandidate[]> {
+  const candidates: SyncFilterCandidate[] = [];
+  async function walk(directory: string, relativeDir: string, insideConfig: boolean): Promise<void> {
+    signal?.throwIfAborted();
+    const entries = await fs.readdir(directory, { withFileTypes: true }); entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    for (const entry of entries) {
+      signal?.throwIfAborted(); if (entry.isSymbolicLink()) continue;
+      const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name; const absolute = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "node_modules") continue;
+        if (insideConfig && ["plugins", "cache", "workspaces"].includes(entry.name)) continue;
+        if (entry.name.startsWith(".") && relative !== CONFIG_FOLDER) continue;
+        await walk(absolute, relative, insideConfig || relative === CONFIG_FOLDER);
+      } else if (entry.isFile()) {
+        if (!isSyncCandidatePath(relative, false) && !(relative === CONFIG_FOLDER || relative.startsWith(`${CONFIG_FOLDER}/`))) continue;
+        const stat = await fs.stat(absolute); candidates.push({ path: relative, size: stat.size });
+      }
+    }
+  }
+  await walk(root, "", false); return candidates;
 }
 
 /** Desktop staging helper: write a complete candidate outside the vault first. */

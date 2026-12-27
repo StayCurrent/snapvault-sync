@@ -34,6 +34,7 @@ The Status area keeps unresolved conflicts visible. **Resolve conflicts** opens 
 - Add devices with a six-digit one-time code: five-minute lifetime, approval on an authorized device, at most three failures. OSS and local/NAS share the same cryptographic pairing protocol.
 - Device management includes one-time codes, removing other devices and manual/automatic refresh. Removed devices return to a reauthorization-only page on the next sync or management action.
 - **Optional configuration sync**, off by default. Enable it in Settings to sync a safe `.obsidian` subset: core settings, CSS snippets, themes and icons. Plugin code/`data.json`, workspaces, caches, secrets and executable files are always excluded.
+- **Local sync scope and filters**: choose file categories, a per-file size limit, filename/path rules, quick presets, live estimation and a read-only rule tester. Rules stay on this device and apply on the next sync.
 - Chinese / English UI, light / dark themes and responsive mobile layout.
 
 ## Quick start
@@ -97,6 +98,8 @@ Codes are short-lived and single-use. The long-term recovery code lives only in 
 - **Clear cache**: only unreferenced ciphertext from interrupted uploads; never notes, credentials, authorized devices or Recovery.
 - **Disconnect this device**: clears local configuration, keys and baseline; remote ciphertext stays in the repository.
 - **Sync Obsidian configuration (.obsidian)**: opt-in, default unchecked. Only whitelisted core `.json` settings, `snippets/*.css`, `themes/` styles and static assets, and `icons/` SVG/PNG are eligible. `.obsidian/plugins/`, `data.json`, `workspace*.json`, caches, `types.json`, scripts and private data are never included. Takes effect on the next sync. When turned off, remote config entries and the previous config baseline remain dormant — nothing is deleted or overwritten until you opt in again.
+- **Sync scope and filtering → Configure filters…**: by default all eight ordinary categories are enabled, with no size cap and no rules. Use quick presets (all ordinary files, notes only, notes + common attachments, single-file test), toggle categories, set a size cap, or build exclude/include-only rules from dropdowns and a pattern field. A non-empty include-only list is a whitelist within enabled categories; exclusions win. Supports wildcard, contains, exact and advanced regex, per-rule validation and hit counts. The live metadata-only estimate shows included totals, category counts and skip reasons; the read-only tester explains a sample path and size.
+- Filter rules are local to this device. Excluded files are never deleted: old remote entries and the previous baseline remain dormant. On re-entry, a path present on only one side uploads or downloads instead of propagating a deletion; when both sides exist the old baseline enables a three-way comparison. `node_modules`, internal areas and unsafe hidden paths are always hard-excluded.
 
 ## Security and limits
 

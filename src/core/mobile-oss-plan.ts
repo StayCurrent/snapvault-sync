@@ -1,8 +1,8 @@
 import type { OssEncryptedRepository } from "./oss-encrypted-repo";
 import type { MobileVaultBackend } from "../platform/mobile-vault";
-import { scanMobileVault } from "../platform/mobile-vault";
+import { scanMobileVaultWithFilter } from "../platform/mobile-vault";
 import { planSync, type SyncBaseline, type SyncEntry, type SyncPlan, type SyncStrategy } from "./sync-plan";
-import { filterSyncEntries } from "./sync-scope";
+import { activeBaselineEntries, compileSyncFilter, defaultSyncFilterSettings, type SyncFilterSettings } from "./sync-filter";
 
 export interface MobileOssPreviewInput {
   backend: MobileVaultBackend;
@@ -13,6 +13,7 @@ export interface MobileOssPreviewInput {
   baseline: SyncBaseline;
   /** Opt-in safe .obsidian subset. Defaults to off. */
   includeConfig?: boolean;
+  filter?: SyncFilterSettings;
   signal?: AbortSignal;
   now?: Date;
 }
@@ -31,10 +32,12 @@ export interface MobileOssPreview {
 export async function previewMobileOssSync(input: MobileOssPreviewInput): Promise<MobileOssPreview> {
   input.signal?.throwIfAborted();
   const includeConfig = input.includeConfig === true;
-  const scanned = await scanMobileVault(input.backend, input.signal, includeConfig);
-  const local: SyncEntry[] = scanned.map(({ path, hash, size, objectDigest }) => ({ path, hash, size, ...(objectDigest ? { objectDigest } : {}) }));
+  const filter = compileSyncFilter(input.filter ?? defaultSyncFilterSettings(), includeConfig);
+  const scanned = await scanMobileVaultWithFilter(input.backend, input.signal, includeConfig, filter.settings);
+  const localSizes = new Map(scanned.candidates.map((candidate) => [candidate.path, candidate.size]));
+  const local: SyncEntry[] = scanned.files.map(({ path, hash, size, objectDigest }) => ({ path, hash, size, ...(objectDigest ? { objectDigest } : {}) }));
   const head = await input.repo.readMainHead(input.key);
-  const remote = filterSyncEntries(head?.entries ?? [], includeConfig);
-  const baseline: SyncBaseline = { entries: Object.fromEntries(filterSyncEntries(Object.entries(input.baseline.entries).map(([path, value]) => ({ path, ...value })), includeConfig).map(({ path, ...value }) => [path, value])) };
+  const remote = (head?.entries ?? []).filter((entry) => filter.evaluate(entry.path, entry.size).included);
+  const baseline: SyncBaseline = { entries: activeBaselineEntries(input.baseline.entries, filter, localSizes, new Map(remote.map((entry) => [entry.path, entry.size]))) };
   return { plan: planSync(input.strategy, local, remote, baseline), local, remote, generation: head?.generation ?? 0 };
 }

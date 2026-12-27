@@ -1,9 +1,9 @@
 {
   "id": "snapvault-sync",
   "name": "SnapVault Sync",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "minAppVersion": "1.11.4",
-  "description": "End-to-end encrypted multi-device sync for desktop and mobile notes. Use a local/NAS folder or Alibaba Cloud OSS with one-time device pairing, conflict handling, sync history, a seven-day encrypted recovery area and opt-in safe config sync.",
+  "description": "End-to-end encrypted multi-device sync for desktop and mobile notes. Use local/NAS or Alibaba Cloud OSS with one-time pairing, type/size/name filters, conflict handling, sync history, safe config sync and seven-day encrypted recovery.",
   "author": "StayCurrent",
   "authorUrl": "https://github.com/StayCurrent",
   "isDesktopOnly": false,
