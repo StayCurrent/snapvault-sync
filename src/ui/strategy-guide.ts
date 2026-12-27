@@ -23,6 +23,6 @@ export function renderOperationPanel(parent: HTMLElement, options: { strategy: S
   // 只更新选中行和字段，不重建设置页，避免切换策略时 OSS 状态重新读取造成卡顿。
   select.onchange = () => { const next = select.value as SyncStrategy; if (allowedSet && !allowedSet.has(next)) { select.value = options.strategy; return; } options.onStrategy(next); for (const item of rows) item.element.toggleClass("is-selected", item.value === next); };
   if (allowedSet && allowedSet.size < STRATEGIES.length) { const note = strategy.createDiv({ cls: "snapvault-sync-strategy-restriction", text: msg("strategyGuide.newDeviceRestricted") }); note.setAttribute("role", "note"); }
-  const action = panel.createDiv({ cls: "snapvault-sync-operation-action" }); const button = action.createEl("button", { cls: "mod-cta snapvault-sync-primary", text: primaryButtonLabel() }); button.onclick = options.onSync;
+  const action = panel.createDiv({ cls: "snapvault-sync-operation-action" }); const button = action.createEl("button", { cls: "mod-cta snapvault-sync-primary", text: primaryButtonLabel() }); button.addEventListener("click", options.onSync);
   const hint = action.createDiv({ cls: "snapvault-sync-primary-hint" }); for (const part of msg("primary.hint").split("·").map((value) => value.trim()).filter(Boolean)) hint.createSpan({ text: part });
 }

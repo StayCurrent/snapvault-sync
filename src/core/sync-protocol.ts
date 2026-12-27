@@ -14,6 +14,12 @@ export interface SyncDeviceInfo {
   appVersion?: string;
   joinedAt: string;
   lastSeenAt: string;
+  /** Set only after the device completes its first successful synchronization. */
+  activatedAt?: string;
+  /** True between pairing-key receipt and the first successful synchronization. */
+  pendingActivation?: boolean;
+  /** Soft-revoked device; filtered out by listDevices/unlocked checks. */
+  revokedAt?: string;
 }
 
 export interface SyncTombstone {

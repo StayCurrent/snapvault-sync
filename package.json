@@ -1,6 +1,6 @@
 {
   "name": "snapvault-sync",
-  "version": "1.0.5",
+  "version": "1.0.14",
   "private": true,
   "description": "SnapVault Sync 1.0 — end-to-end encrypted multi-device sync and recovery for Obsidian.",
   "license": "MIT",
@@ -8,7 +8,11 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && node ../snapvault-backup/node_modules/esbuild/bin/esbuild src/main.ts --bundle --external:obsidian --external:./desktop.js --platform=browser --format=cjs --target=es2022 --minify --outfile=main.js && node ../snapvault-backup/node_modules/esbuild/bin/esbuild src/desktop-main.ts --bundle --external:obsidian --platform=node --format=cjs --target=es2022 --minify --outfile=desktop.js"
+    "build:desktop": "esbuild src/desktop-main.ts --bundle --external:obsidian --platform=node --format=cjs --target=es2022 --minify --outfile=desktop.js",
+    "build:main": "esbuild src/main.ts --bundle --external:obsidian --external:./desktop.js --platform=browser --format=cjs --target=es2022 --minify --outfile=main.js",
+    "build": "npm run typecheck && npm run build:desktop && npm run build:main",
+    "test": "vitest run --root . tests --reporter=dot",
+    "verify": "npm run typecheck && npm test"
   },
   "dependencies": {
     "@noble/ciphers": "^2.0.1",
@@ -20,6 +24,7 @@
     "@types/node": "^24.10.0",
     "esbuild": "0.28.2",
     "obsidian": "1.16.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

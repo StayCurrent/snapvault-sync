@@ -241,7 +241,7 @@ export class EncryptedLocalRepository {
       const record = JSON.parse(await fs.readFile(path.join(directory, name), "utf8")) as EncryptedJsonRecord;
       const device = openSyncRecord<SyncDeviceInfo>(key, this.vaultId, `device:${id}`, record);
       if (device.deviceId !== id || !device.name || !["desktop", "mobile"].includes(device.platform)) throw userError("device.recordInvalid");
-      devices.push(device);
+      if (!device.revokedAt) devices.push(device);
     }
     return devices;
   }

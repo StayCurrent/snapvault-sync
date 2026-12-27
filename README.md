@@ -1,29 +1,119 @@
 # SnapVault Sync
 
-> **1.0.5.** Test with a non-critical vault and test bucket only. This is not the stable release and is not a replacement for backups.
+**中文** · [English](README.en.md)
 
-SnapVault Sync is the separate synchronized companion to **SnapVault Backup**. It shares no runtime state with Backup and uses a different encrypted namespace and amber-yellow brand.
+为 Obsidian 提供端到端加密的多设备同步。支持桌面本地/NAS 目录和阿里云 OSS；手机端通过 OSS 同步。你的笔记在离开设备前加密，同步库本身无法读取笔记内容。
 
-## Included in 1.0.5
+> SnapVault Sync 是 **SnapVault 家族**的同步插件，与负责定时备份和恢复点的兄弟插件 **[SnapVault Backup](https://github.com/StayCurrent/snapvault-backup)** 配套使用。Backup 负责保留历史快照，Sync 负责让多台设备保持一致；两者使用独立的加密空间，不会互相覆盖。
 
-- End-to-end encrypted sync repository; passwordless random data key wrapped by a high-entropy recovery code.
-- One-time pairing for adding a device: six digits, five-minute lifetime, online approval on an existing device, maximum three failed attempts, single successful use, X25519 ECDH plus XChaCha20-Poly1305.
-- Desktop local folder / mounted NAS encrypted repository and Alibaba Cloud OSS.
-- Mobile pure-Web OSS sync; desktop runtime is shipped separately from the universal entry.
-- Bidirectional, local-overwrites-cloud, remote-overwrites-local plans with preflight review.
-- Deletion and conflict warnings, >50% change confirmation, conflict copies, desktop text manual merge.
-- Shared encrypted recovery area for seven days; restore original or a new name.
-- Concurrent upload/download with adaptive limits, per-file/byte progress, cancellation, durable transactions and rollback.
-- Device list, last-seen timestamps, recovery-code QR display.
-- Chinese / English UI; source check bans CJK literals outside language resources.
-- Pure-Web crypto and object-storage clients; Node modules are lazy-loaded on desktop only.
+## 界面截图
 
-## Not yet production-complete
+![SnapVault Sync 中文主界面：同步源、状态、进度、操作与已加入设备](docs/assets/screenshots/main-zh.png)
 
-- Real Alibaba Cloud OSS and Android/iOS acceptance still required.
-- Device removal/revocation and key rotation not implemented.
-- Full visual redesign of remaining settings, modal, result and notice surfaces still in progress.
-- Mobile conflict management, binary conflict choice and large-file chunking/streaming not complete.
-- Tombstone pruning, network retry/backoff and a full sync-history screen remain future work.
+状态区域持续提示待处理冲突，点击“处理冲突”即可比较、选择或保留两份：
 
-See [docs/NEXT-VERSION-REQUIREMENTS.md](docs/NEXT-VERSION-REQUIREMENTS.md) and [docs/HANDOFF.md](docs/HANDOFF.md).
+![SnapVault Sync 中文冲突中心：刚产生的冲突副本立即可见，支持比较并合并、使用本地版本、使用冲突版本或保留两份](docs/assets/screenshots/conflicts-zh.png)
+
+## 一次同步是怎么完成的
+
+![SnapVault Sync 架构：本机笔记、扫描预检加密、本地/NAS或OSS密文存储、其他设备解密；并说明确认、冲突与恢复](docs/assets/architecture-zh.svg)
+
+1. **扫描与预检**：比较本机、同步基线和远端清单，得到上传、下载、删除或冲突计划。
+2. **本机加密**：每个文件用随机数据密钥通过 XChaCha20-Poly1305 认证加密，云端只看到密文对象和加密索引。
+3. **传输密文**：可存到桌面本地/NAS 目录或阿里云 OSS；手机上使用 OSS。
+4. **其他设备应用变更**：已授权设备下载、校验解密后，在本地按事务写入；失败会回滚。
+5. **留下恢复余地**：被覆盖或删除的旧版本会先进入加密恢复区；两端同时修改同一文件时会生成冲突副本。
+
+## 主要功能
+
+- 三种策略：双向同步、本地覆盖云端、云端覆盖本地。
+- 每次同步前可打开或关闭确认。关闭后不弹预检或结果窗口，只在右上角显示自动隐藏的 Notice，状态区域保留实时进度。
+- 同步中显示阶段、文件数量、字节数和百分比，可取消。
+- 两端修改同一文件时保留当前版本并生成冲突副本；状态区域持续提示“处理冲突”。文本支持本地版本、云端版本、手动合并或保留两份。
+- 加密恢复区保留被覆盖或删除的旧版本 7 天，可恢复原路径或另存副本；同步历史只保存数量和时间。
+- 一次性验证码添加设备：6 位、5 分钟有效、需已有设备批准、最多 3 次错误。OSS 和本地/NAS 共用同一密码协议。
+- 设备管理支持查看同步码、下线其他设备、刷新列表；被移除设备下次同步或管理操作会回到重新授权页。
+- 中文／英文界面、浅色／深色主题、移动端自适应。
+
+## 快速开始
+
+### 1. 安装
+
+插件提交到 Obsidian 社区市场前，可以手动安装：
+
+1. 从 GitHub Releases 下载 `main.js`、`desktop.js`、`manifest.json`、`styles.css`；
+2. 放入 `<你的 Vault>/.obsidian/plugins/snapvault-sync/`；
+3. 重启 Obsidian，在“第三方插件”关闭受限模式并启用 **SnapVault Sync**。
+
+**先用测试 Vault 和测试 Bucket。** 不要把唯一一份笔记交给任何同步工具；请保留 SnapVault Backup 或其他独立备份。
+
+### 2. 选择同步源并配置
+
+打开 `设置 → SnapVault Sync`。顶部“同步源”选择器可切换，标题版本旁会显示当前是 **本地 / NAS** 还是 **阿里云 OSS**。
+
+| 同步源 | 配置 | 适用 |
+|---|---|---|
+| 本地 / NAS | 填写一个 Vault 外的绝对路径或已挂载 NAS 路径 | 桌面；离线可用，需两台桌面设备都能访问该仓库 |
+| 阿里云 OSS | Region、Bucket、Prefix、Endpoint（可选）、AccessKey ID／Secret | 桌面与手机在线同步；建议使用只限测试 Bucket／Prefix 的 RAM 凭据 |
+
+先点击配置区域的连接测试，再创建或加入同步库。
+
+### 3. 第一台设备创建同步库
+
+- OSS：填写 OSS 配置后点击 **创建新同步库**；
+- 本地/NAS：填共享仓库目录后点击 **创建新同步库**。
+
+创建成功后妥善离线保存长期恢复码。它只用于没有任何已授权设备的紧急恢复，不用于日常添加设备。
+
+### 4. 添加另一台设备
+
+OSS：
+
+1. 已有设备：`已加入设备 → 本机行 → 查看同步码`，得到 6 位数字；
+2. 已有设备可点击“复制连接信息”，把 Region、Bucket、Prefix、Endpoint 和当前一次性码带到新设备；
+3. 新设备填写 AccessKey 等剩余凭据并粘贴分享信息，或手动输入 6 位码；
+4. 点击一次性码加入，等待已有设备核对名称并点击 **允许加入**；
+5. 新设备首次成功同步后才会出现在已加入设备列表。
+
+本地/NAS：
+
+1. 新设备填入相同的共享仓库目录和 6 位码；
+2. 已有设备在自己 Vault 的设置页点击“查看同步码”，批准该请求；
+3. 同样在首次成功同步后才成为正式设备。
+
+一次性码短时有效、单次成功失效；长期恢复码只藏在“紧急恢复”折叠区。
+
+### 5. 日常同步与配置
+
+- 点击 **立即同步**；策略可在操作区域切换。
+- 打开“每次同步前显示预检”时，先查看差异、删除、冲突及大变更提示，再确认。预检若发现冲突，结果中提供 **处理冲突**。
+- 关闭确认后：直接同步；无变更、进行中、成功和失败均只通过状态区域及右上角自动隐藏的 Notice 反馈，不弹结果窗口。
+- **状态区域**：同步源连接、最后同步、本机名称、实时进度以及待处理冲突数量。
+- **已加入设备**：可手动刷新，也会在授权检查、窗口重新获得焦点和定时检查时刷新。其他设备行有“下线”，本机行有“查看同步码”。
+- **同步历史**：只记录时间、策略、状态和数量，不保存路径或笔记内容。
+- **冲突中心**：处理本次或历史遗留的 `.sync-conflict-...` 副本。
+- **查看恢复区**：恢复被覆盖或删除的旧版本；首次上传不会产生恢复记录。
+- **清理缓存**：只清理未引用的中断上传密文，不删除笔记、凭据、授权设备或恢复区。
+- **断开本机**：只清除本机配置、密钥和基线，不删除共享仓库中的密文。
+
+## 安全与边界
+
+- 数据密钥随机生成，长期恢复码通过 Argon2id 派生密钥并加密包装数据密钥；恢复码不会上传到 OSS。
+- OSS 凭据只保存在 Obsidian 本机密文存储中；分享链接绝不包含 AccessKey 或数据密钥。
+- 默认不扫描任何以 `.` 开头的目录或文件，因此 `.obsidian`、`.git`、`.trash` 不会同步。
+- 当前是 1.x：软撤销通过设备记录与同步前检查实现，强撤销和密钥轮换计划在 2.0；不是对所有已泄露密钥的即时密码学吊销。
+- 大文件目前整体加密后传输，尚未提供分块、断点续传；同步前请先备份，避免同步超大附件。
+- 只应在自己的 Vault 和可信 Bucket 中使用；使用 RAM 最小权限、开启 OSS 版本控制更稳妥。
+
+## 更多文档
+
+- [English README](README.en.md)
+- [架构与同步流程](docs/ARCHITECTURE.md)
+- [版本记录](CHANGELOG.md)
+- [版本规则](docs/VERSIONING.md)
+- [发布检查清单](docs/PUBLISHING.md)
+- [SnapVault Backup 兄弟插件](https://github.com/StayCurrent/snapvault-backup)
+
+## 许可与支持
+
+MIT License © StayCurrent。功能全部免费；如果它帮到你，可以自愿到 [爱发电](https://afdian.com/a/staycurrent) 支持作者，赞助不会解锁功能。

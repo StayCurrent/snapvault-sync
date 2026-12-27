@@ -7,3 +7,5 @@ release/
 .env
 .env.*
 data.json
+mobile-main.js
+docs/assets/screenshots/*.tmp.png

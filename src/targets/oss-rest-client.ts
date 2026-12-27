@@ -61,6 +61,11 @@ export class OssRestClient {
     signal?.throwIfAborted();
     if (response.status >= 200 && response.status < 300) return response;
     if (response.status === 404) throw new OssRestError(404, syncErrorMessage("oss.notFound"));
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      const xml = new TextDecoder().decode(response.body);
+      const read = (tag: string, fallback: string): string => (xml.match(new RegExp(`<(?:[\\w-]+:)?${tag}>([\\s\\S]*?)</(?:[\\w-]+:)?${tag}>`))?.[1] ?? fallback).replace(/<[^>]+>/g, "").trim().slice(0, 240) || fallback;
+      throw new OssRestError(response.status, syncErrorMessage("oss.requestDetail", { status: response.status, code: read("Code", "UnknownCode"), message: read("Message", "No message returned by OSS") }));
+    }
     if (response.status === 401 || response.status === 403) throw new OssRestError(response.status, syncErrorMessage("oss.forbidden", { status: response.status }));
     if (response.status >= 500) throw new OssRestError(response.status, syncErrorMessage("oss.serverUnavailable", { status: response.status }));
     throw new OssRestError(response.status, syncErrorMessage("oss.requestFailed", { status: response.status }));
@@ -75,8 +80,16 @@ export class OssRestClient {
   async put(key: string, data: Uint8Array, condition?: { ifMatch?: string; ifNoneMatch?: string }): Promise<void> {
     const extra: Record<string,string> = {};
     if (condition?.ifMatch) extra["If-Match"] = condition.ifMatch;
-    if (condition?.ifNoneMatch) extra["If-None-Match"] = condition.ifNoneMatch;
-    await this.request("PUT", key, data, "", extra);
+    // OSS PutObject does not implement standard If-None-Match (HTTP 400 NotImplemented).
+    // Use OSS-native x-oss-forbid-overwrite for an atomic create-if-absent head.
+    if (condition?.ifNoneMatch === "*") extra["x-oss-forbid-overwrite"] = "true";
+    try { await this.request("PUT", key, data, "", extra); }
+    catch (error) {
+      // Some OSS accounts/regions return NotImplemented for conditional overwrite.
+      // Keep working with an unconditional final write; callers still verify generation/previousDigest before upload.
+      if (condition?.ifMatch && error instanceof OssRestError && error.status === 400 && error.message.includes("NotImplemented")) { await this.request("PUT", key, data); return; }
+      throw error;
+    }
   }
   async delete(key: string): Promise<void> { try { await this.request("DELETE", key); } catch (error) { if (!(error instanceof OssRestError && error.status === 404)) throw error; } }
   /** 列举当前前缀下全部对象键，自动翻页；用于恢复区、GC 与诊断，不用于每次普通同步扫描。 */

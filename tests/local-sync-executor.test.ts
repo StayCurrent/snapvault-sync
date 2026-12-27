@@ -123,4 +123,9 @@ describe("本地/NAS 加密同步执行闭环", () => {
     expect(await repo.readMainHead(key)).toBeFalsy();
     expect(await read(vaultA, "locked.md")).toBe("still-local");
   });
+  it("同一文件完成后再次预检不会重复上传", async () => {
+    await write(vaultA, "same.md", "unchanged"); const first = await executeLocalSync(base());
+    const baseline = baselineOf(first.manifest.entries); const next = await previewLocalSync({ ...base(), baseline });
+    expect(next.plan.counts.upload).toBe(0); expect(next.plan.actions).toEqual([]);
+  });
 });

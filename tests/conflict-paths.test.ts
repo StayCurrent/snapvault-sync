@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMergeableTextConflict, originalPathFromConflict } from "../src/core/conflict-paths";
+import { collectConflictCandidates, isMergeableTextConflict, originalPathFromConflict } from "../src/core/conflict-paths";
 
 describe("移动冲突中心路径识别", () => {
   it("识别 Markdown 与 Canvas 冲突副本并还原原名", () => {
@@ -17,5 +17,10 @@ describe("移动冲突中心路径识别", () => {
     expect(isMergeableTextConflict("boards/map.canvas")).toBe(true);
     expect(isMergeableTextConflict("assets/photo.png")).toBe(false);
     expect(isMergeableTextConflict("data.json")).toBe(false);
+  });
+  it("刚提交的冲突路径即使在 Vault 扫描缓存中尚未出现也立即成为候选", () => {
+    const fresh = "notes/同步知识.sync-conflict-20261227-114012-a1b2c3d4e5f6.md";
+    expect(collectConflictCandidates(["notes/普通.md"], [fresh])).toEqual([fresh]);
+    expect(collectConflictCandidates([fresh, "notes/普通.md", fresh], [])).toEqual([fresh]);
   });
 });

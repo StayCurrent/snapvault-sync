@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.0.14 — 2026-12-27
+
+### Sync experience
+- Turning off “Confirm before every sync” now suppresses every preview, risk and result dialog in desktop local/NAS, desktop OSS and mobile OSS. Success uses a temporary top-right Notice; errors remain Notices; live progress stays in the Status area.
+- Sync results with conflicts offer **Resolve conflicts**. Unresolved conflicts remain visible in the Status area with a direct action.
+
+### Reliable conflict center
+- Conflict copies are read from actual Vault adapter listings plus the committed sync result paths, not the lagging Vault TFile index.
+- Conflict read, merge, use-local/use-cloud/keep-both and recovery archiving work on stable paths through the Vault backend. Old versions are archived before source files are changed or removed.
+
+### Navigation and layout
+- Current sync source appears beside the title/version: Local / NAS or Alibaba Cloud OSS.
+- Mobile sync-source selector adapts to available width and wraps at 360px/420px; mobile layout breakpoints cover up to 900px.
+- README rewritten in Chinese and English with architecture diagrams, screenshots, family links, setup, daily use and security boundaries.
+
+### Release engineering
+- Fixed corrupted versions.json and included the 1.0.x version map.
+- Rebuilt universal plugin package, sanitized repository snapshot, source handoff and SHA-256 manifest.
+
+## 1.0.13 及此前累积修复
+
+- 1.0.12: Local/NAS one-time-code pairing via shared directory adapter and explicit approval; long-term recovery code emergency-only.
+- 1.0.11: Removed unreliable legacy timestamp filter that hid authorized devices; 10-second list refresh; revoked responses jump to reauthorization page.
+- 1.0.10: Refresh devices button, focus/authorization/auto refresh; OSS device removal falls back to encrypted revokedAt tombstone; status title 14px and phase icons.
+- 1.0.8–1.0.9: Removed-device enforcement on sync and device removal; pendingActivation hides devices until first successful sync; pairing cleanup after approval is best-effort.
+- 1.0.7: Status title unified, phase-dependent icon, mobile action button centered and device-card overflow fixes.
+- 1.0.6: Unified desktop/mobile loading, OSS secret namespace isolation, mobile OSS upload fix, x-oss-forbid-overwrite instead of unsupported If-None-Match, detailed OSS error codes, inline progress, preview behavior, recovery UI, local/NAS one-time pairing groundwork.
+
+## 1.0.7 — 2026-12-26
+
+- Mobile responsive breakpoint widened to 900px: centered standalone Sync now button and safe wrapping for device actions.
+- Status title font unified with other zone headings.
+- Status icon changes by phase: idle/done check, checking ellipsis, upload up arrow, download down arrow, applying/publishing symbols, error exclamation.
+
+## 1.0.6 — 2026-12-26
+
+- Fixed cross-source secret collision: OSS controller now stores its sync code in snapvault-sync-oss-code instead of sharing desktop local/NAS snapvault-sync-code. Existing OSS-only installs migrate legacy value when local/NAS is not configured.
+- Added repeat-preview regression: unchanged local file after successful sync produces zero uploads.
+
 ## 1.0.5 — 2026-12-26
 
 - Top-level controls now put language and sync-source dropdowns on one row; replaced source cards to eliminate English overflow.

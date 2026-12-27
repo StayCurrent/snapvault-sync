@@ -9,13 +9,13 @@ export class ObsidianMobileVaultBackend implements MobileVaultBackend {
   constructor(private readonly vault: Vault) {}
   async listFiles(): Promise<string[]> { return this.vault.getFiles().map((file) => file.path).filter((path) => !path.startsWith(".snapvault-sync-staging/")); }
   async readBinary(path: string): Promise<Uint8Array> { return new Uint8Array(await this.vault.adapter.readBinary(path)); }
-  async writeBinary(path: string, data: Uint8Array): Promise<void> { const copy = data.slice(); await this.vault.adapter.writeBinary(path, copy.buffer as ArrayBuffer); }
+  async writeBinary(path: string, data: Uint8Array): Promise<void> { try { const slash = path.lastIndexOf("/"); if (slash > 0) await this.ensureFolder(path.slice(0, slash)); const copy = data.slice(); await this.vault.adapter.writeBinary(path, copy.buffer as ArrayBuffer); } catch (error) { throw new Error(`Mobile write failed for "${path}": ${error instanceof Error ? error.message : String(error)}`); } }
   async exists(path: string): Promise<boolean> { return this.vault.adapter.exists(path); }
   async remove(path: string): Promise<void> { await this.vault.adapter.remove(path); }
   async rename(oldPath: string, newPath: string): Promise<void> { await this.vault.adapter.rename(oldPath, newPath); }
   async ensureFolder(path: string): Promise<void> {
     const parts = path.split("/").filter(Boolean); let current = "";
-    for (const part of parts) { current = current ? `${current}/${part}` : part; if (!(await this.vault.adapter.exists(current))) await this.vault.adapter.mkdir(current); }
+    for (const part of parts) { current = current ? `${current}/${part}` : part; try { if (!(await this.vault.adapter.exists(current))) await this.vault.adapter.mkdir(current); } catch (error) { throw new Error(`Cannot create folder "${current}": ${error instanceof Error ? error.message : String(error)}`); } }
   }
   async listAllFiles(prefix: string): Promise<string[]> {
     const result: string[] = [];

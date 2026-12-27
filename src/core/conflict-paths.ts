@@ -4,3 +4,8 @@ export function originalPathFromConflict(copyPath: string): string | null {
   return original !== copyPath ? original : null;
 }
 export function isMergeableTextConflict(path: string): boolean { return /\.(md|canvas)$/i.test(path); }
+
+/** Union authoritative adapter scan with paths returned by the just-committed sync. */
+export function collectConflictCandidates(scanned: Iterable<string>, known: Iterable<string>): string[] {
+  return [...new Set([...known, ...scanned])].filter((path) => path.includes(".sync-conflict-") && originalPathFromConflict(path) !== null).sort();
+}

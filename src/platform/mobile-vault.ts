@@ -46,14 +46,20 @@ export async function writeMobileVaultFile(backend: MobileVaultBackend, relative
   if (!isSyncCandidatePath(relativePath)) throw userError("path.unsafeMobile", { path: relativePath });
   const parent = relativePath.includes("/") ? relativePath.slice(0, relativePath.lastIndexOf("/")) : "";
   if (parent) await backend.ensureFolder(parent);
-  const temp = `.snapvault-sync-staging/${toHex(sha256(data)).slice(0, 16)}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`;
-  await backend.ensureFolder(".snapvault-sync-staging");
+  const temp = `${parent ? parent + "/" : ""}.snapvault-sync-${toHex(sha256(data)).slice(0, 16)}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`;
   await backend.writeBinary(temp, data);
   const readback = await backend.readBinary(temp);
   if (toHex(sha256(readback)) !== toHex(sha256(data))) { await backend.remove(temp); throw userError("mobile.stagingHash"); }
   signal?.throwIfAborted();
   // Obsidian DataAdapter 的 rename 在目标存在时行为因平台而异；先确认没有活文件被覆盖。
   if (await backend.exists(relativePath)) { await backend.remove(temp); throw userError("mobile.targetExists"); }
-  await backend.rename(temp, relativePath);
+  try { await backend.rename(temp, relativePath); }
+  catch (error) {
+    // Some Obsidian mobile adapters cannot rename a hidden staging file into its final folder
+    // and report a misleading "parent folder doesn't exist". The final file is known absent and
+    // the parent was created above, so write it directly and remove the verified temporary file.
+    if (!(await backend.exists(relativePath))) { await backend.writeBinary(relativePath, data); await backend.remove(temp); }
+    else throw error;
+  }
 }
 export type MobilePlatform = SyncPlatform;

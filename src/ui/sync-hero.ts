@@ -1,4 +1,5 @@
 import { msg } from "../i18n";
+import { subscribeLiveSyncProgress } from "./sync-live-progress";
 /** 正方形主按钮按两行排版：中文两字一行，英文按单词换行。 */
 export function primaryButtonLabel(): string { const label = msg("primary.sync"); return label.includes(" ") ? label.replace(" ", "\n") : `${label.slice(0, 2)}\n${label.slice(2)}`; }
 export function formatTimestamp(value: string | number | Date | undefined): string {
@@ -9,7 +10,8 @@ export function formatTimestamp(value: string | number | Date | undefined): stri
 /** 主界面黄色状态卡：与 Backup 的信息层级保持一致，具体操作仍由下方设置区承载。 */
 export function renderSyncHero(parent: HTMLElement, input: { target: string; targetDetail?: string; deviceName: string; lastSuccessAt?: string }): HTMLElement {
   const hero = parent.createDiv({ cls: "snapvault-sync-hero" });
-  const icon = hero.createDiv({ cls: "snapvault-sync-hero-icon", text: "↻" }); icon.setAttribute("aria-hidden", "true");
+  const icon = hero.createDiv({ cls: "snapvault-sync-hero-icon", text: "✓" }); icon.setAttribute("aria-hidden", "true");
+  const stopIcon = subscribeLiveSyncProgress((state) => { if (!icon.isConnected) { stopIcon(); return; } const phase = state.active ? state.progress?.phase ?? "checking" : state.tone === "error" ? "error" : "idle"; const glyph = phase === "uploading" ? "↑" : phase === "downloading" ? "↓" : phase === "applying" ? "↻" : phase === "publishing" ? "⇧" : phase === "done" ? "✓" : phase === "checking" ? "…" : phase === "error" ? "!" : "✓"; icon.setText(glyph); icon.dataset.syncPhase = phase; });
   const body = hero.createDiv({ cls: "snapvault-sync-hero-body" });
   body.createDiv({ cls: "snapvault-sync-hero-status", text: msg("hero.connected") });
   body.createDiv({ cls: "snapvault-sync-hero-hint", text: msg("hero.ready") });

@@ -48,6 +48,7 @@ export const ERROR_CATALOG = {
   "oss.credentials": ["请填写 OSS AccessKey ID 与 AccessKey Secret", "Enter the OSS AccessKey ID and AccessKey Secret."],
   "oss.notFound": ["OSS 对象不存在", "The OSS object does not exist."],
   "oss.requestFailed": ["阿里云 OSS 请求失败（HTTP {status}），请检查网络、Bucket、Region 与凭据。", "Alibaba Cloud OSS request failed (HTTP {status}). Check the network, bucket, region, and credentials."],
+  "oss.requestDetail": ["阿里云 OSS 请求参数被拒绝（HTTP {status}，{code}）：{message}", "Alibaba Cloud OSS rejected the request (HTTP {status}, {code}): {message}"],
   "oss.forbidden": ["阿里云 OSS 拒绝访问（HTTP {status}）。请检查 AccessKey 是否正确、Region 与 Bucket 是否匹配，以及该账号是否有列举对象的权限。", "Alibaba Cloud OSS denied access (HTTP {status}). Check the AccessKey, that the region matches the bucket, and that the account may list objects."],
   "oss.serverUnavailable": ["阿里云 OSS 服务暂时不可用（HTTP {status}）。请稍后重试。", "Alibaba Cloud OSS is temporarily unavailable (HTTP {status}). Try again later."],
   "oss.noEtag": ["OSS 响应缺少 ETag，无法安全判断并发版本", "The OSS response has no ETag; concurrent versions cannot be checked safely."],
