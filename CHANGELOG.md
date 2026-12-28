@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.26 — 2026-12-28
+
+### Obsidian community manifest compliance
+- Removed the redundant word "Obsidian" from the `manifest.json` description to satisfy the community directory validator.
+- New description: "Sync your vault across desktop and mobile with end-to-end encryption, using a local folder or mounted NAS, Alibaba Cloud OSS, or S3-compatible storage." It is 151 characters long, ends with a period and contains no prohibited plugin wording.
+- Added a manifest-description regression test covering the community rules. README wording was intentionally left natural and unchanged.
+
+### Validation
+- 32 test files and 130 tests passed; typecheck and production builds passed.
+
 ## 1.0.25 — 2026-12-28
 
 ### iPad and tablet pairing visibility
