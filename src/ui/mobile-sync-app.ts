@@ -134,7 +134,7 @@ export class MobileSyncController {
   /** 仅探测授权是否已被移除；网络/解密等其他错误不误判为下线。 */
   async isRevoked(): Promise<boolean> { try { await this.unlocked(); return false; } catch (error) { return error instanceof Error && error.message === msg("device.revoked"); } }
   /** 被移除设备保留原 OSS 连接与基线，只需重新获得授权，无需重新填写配置。 */
-  async rejoinWithOneTimeCode(input: string, signal?: AbortSignal): Promise<void> { const state = this.state; const cred = this.credentials(); if (!state?.oss || !cred) throw new Error(msg("mobile.notConnected")); await this.joinOneTime(state.oss, cred, input, signal); }
+  async rejoinWithOneTimeCode(input: string, signal?: AbortSignal, onRequestSent?: () => void): Promise<void> { const state = this.state; const cred = this.credentials(); if (!state?.oss || !cred) throw new Error(msg("mobile.notConnected")); await this.joinOneTime(state.oss, cred, input, signal, onRequestSent); }
   async rejoinWithRecoveryCode(input: string): Promise<void> { const state = this.state; const cred = this.credentials(); if (!state?.oss || !cred) throw new Error(msg("mobile.notConnected")); await this.join(state.oss, cred, input); }
   async clearCache(): Promise<number> { const { key, repo } = await this.unlocked(); return repo.purgeOrphanObjects(key); }
   private dismissedConflicts(): Record<string, number> { try { const value = JSON.parse(window.localStorage.getItem(`snapvault-sync-dismissed-conflicts:${this.vaultId ?? "none"}`) || "{}") as Record<string, number>; return value && typeof value === "object" ? value : {}; } catch { return {}; } }
@@ -185,12 +185,13 @@ export class MobileSyncController {
    * 新设备：输入 6 位一次性码，等待已有设备人工批准，拿到随机数据密钥后仅保存于本机 SecretStorage。
    * 不会得到或保存已有设备的长期恢复码。
    */
-  async joinOneTime(connection: MobileOssConnection, cred: CloudCredential, input: string, signal?: AbortSignal): Promise<void> {
+  async joinOneTime(connection: MobileOssConnection, cred: CloudCredential, input: string, signal?: AbortSignal, onRequestSent?: () => void): Promise<void> {
     const normalized = this.normalizeConnection(connection);
     const name = this.platform === "desktop" ? msg("runtime.auto1") : msg("runtime.auto2");
     const raw = createCloudClient(normalized, cred, new ObsidianOssTransport(this.provider));
     if (signal) raw.setAbortSignal(signal);
     const pending = await requestPairing(raw, input, await detectThisDeviceName(this.platform, this.vaultName), this.platform, new Date());
+    onRequestSent?.();
     const deadline = Date.now() + 2 * 60 * 1000; let joined: { key: Uint8Array; vaultId: string; sid: string } | null = null;
     while (!joined) {
       signal?.throwIfAborted(); if (Date.now() > deadline) throw new Error(msg("pairing.timeout"));
@@ -412,7 +413,12 @@ class MobileSyncTab extends PluginSettingTab {
       t.inputEl.inputMode = "numeric";
       t.setPlaceholder("000000").onChange((v) => { oneTime = v.replace(/\s/g, "").slice(0, 6); if (oneTime.length === 6) { createHeading.addClass("is-hidden"); createSetting.settingEl.addClass("is-hidden"); } });
     });
-    new Setting(root).addButton((b) => b.setButtonText(msg("pairing.joinOneTime")).setCta().onClick(() => { new OneTimeJoinModal(this.app, this.c, conn(), cred(), oneTime, () => this.display()).open(); }));
+    new Setting(root).addButton((b) => b.setButtonText(msg("pairing.joinOneTime")).setCta().onClick(() => {
+      if (!/^\d{6}$/.test(oneTime)) { showSyncNotice(msg("pairing.invalidCode"), 7000); return; }
+      if (!region || !bucket) { showSyncNotice(msg("mobile.fillOss"), 7000); return; }
+      if (!ak.trim() || !secret) { showSyncNotice(msg("mobile.fillKeys"), 7000); return; }
+      new OneTimeJoinModal(this.app, this.c, conn(), cred(), oneTime, () => this.display()).open();
+    }));
     const emergency = root.createEl("details", { cls: "snapvault-sync-emergency-recovery" });
     emergency.createEl("summary", { text: msg("pairing.emergencySummary") });
     new Setting(emergency).setName(msg("pairing.recoveryLabel")).addText((t) => t.setPlaceholder("SV-XXXX-…").onChange((v) => { joinCode = v; }));
@@ -426,7 +432,10 @@ class MobileSyncTab extends PluginSettingTab {
     const status = root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-status is-revoked" }); createSectionHeading(status, msg("zone.status"), "snapvault-sync-zone-title"); const box = status.createDiv({ cls: "snapvault-sync-revoked-card" }); box.createEl("strong", { text: msg("revoked.title") }); box.createEl("p", { text: msg("revoked.desc") }); box.createEl("div", { cls: "snapvault-sync-revoked-target", text: msg("revoked.target", { bucket: state.oss?.bucket ?? "", prefix: state.oss?.prefix || "—" }) });
     const action = root.createDiv({ cls: "snapvault-sync-zone snapvault-sync-action-zone" }); createSectionHeading(action, msg("zone.action"), "snapvault-sync-zone-title"); let oneTime = "";
     new Setting(action).setName(msg("revoked.codeLabel")).addText((t) => { t.inputEl.inputMode = "numeric"; t.setPlaceholder("000000").onChange((value) => { oneTime = value.replace(/\s/g, "").slice(0, 6); }); });
-    new Setting(action).addButton((b) => b.setButtonText(msg("revoked.rejoin")).setCta().onClick(() => { new OneTimeJoinModal(this.app, this.c, state.oss!, null, oneTime, () => this.display(), true).open(); }));
+    new Setting(action).addButton((b) => b.setButtonText(msg("revoked.rejoin")).setCta().onClick(() => {
+      if (!/^\d{6}$/.test(oneTime)) { showSyncNotice(msg("pairing.invalidCode"), 7000); return; }
+      new OneTimeJoinModal(this.app, this.c, state.oss!, null, oneTime, () => this.display(), true).open();
+    }));
     const emergency = action.createEl("details", { cls: "snapvault-sync-emergency-recovery" }); emergency.createEl("summary", { text: msg("pairing.emergencySummary") }); let recovery = "";
     new Setting(emergency).setName(msg("pairing.recoveryLabel")).addText((t) => t.setPlaceholder("SV-XXXX-…").onChange((value) => { recovery = value; }));
     new Setting(emergency).addButton((b) => b.setButtonText(msg("pairing.recoveryAction")).onClick(async () => { try { await this.c.rejoinWithRecoveryCode(recovery); showSyncNotice(msg("revoked.recovered")); this.display(); } catch (error) { showSyncNotice(error instanceof Error ? error.message : String(error), 9000); } }));
@@ -514,40 +523,119 @@ class MobileRecoveryModal extends Modal {
 
 export class HostPairingModal extends Modal {
   private timer?: number; private session?: HostPairingSession; private key?: Uint8Array; private client?: PairingStore; private pending?: PairingRequest; private completed = false; private busy = false;
-  private statusEl!: HTMLElement; private timerEl!: HTMLElement; private requestEl!: HTMLElement;
+  private timerEl?: HTMLElement; private statusEl?: HTMLElement;
+  private readonly onResume = (): void => { if (document.visibilityState === "visible" && this.contentEl.isConnected) void this.tick(); };
   constructor(app: App, private readonly controller: { startPairing(): Promise<{ session: HostPairingSession; key: Uint8Array; client: PairingStore }>; state?: { oss?: MobileOssConnection } | null }, private readonly onComplete: () => void) { super(app); }
-  onOpen(): void { this.contentEl.addClass("snapvault-sync-view"); this.titleEl.setText(msg("pairing.hostTitle")); void this.init().catch((error) => { this.contentEl.createEl("p", { cls: "sv-danger", text: error instanceof Error ? error.message : String(error) }); }); }
+  onOpen(): void {
+    this.modalEl.addClass("snapvault-sync-pairing-modal");
+    this.contentEl.addClass("snapvault-sync-view");
+    this.titleEl.setText(msg("pairing.hostTitle"));
+    window.addEventListener("focus", this.onResume);
+    document.addEventListener("visibilitychange", this.onResume);
+    void this.init().catch((error) => this.showStartError(error));
+  }
+  onClose(): void {
+    this.stop();
+    window.removeEventListener("focus", this.onResume);
+    document.removeEventListener("visibilitychange", this.onResume);
+    this.contentEl.empty();
+    if (!this.completed && this.session && this.client) void cancelPairing(this.client, this.session.sid);
+  }
   private async init(): Promise<void> {
     this.contentEl.empty(); this.contentEl.createEl("p", { text: msg("pairing.codeIntro") });
     const started = await this.controller.startPairing(); this.session = started.session; this.key = started.key; this.client = started.client;
-    this.contentEl.createEl("div", { cls: "snapvault-sync-code-value", text: started.session.code });
-    const sharedConnection = this.controller.state?.oss; if (sharedConnection) { const link = buildCloudPairingLink(sharedConnection, started.session.code); new Setting(this.contentEl).setName(msg("transfer.copyLabel")).setDesc(msg("transfer.copyDesc")).addButton((b) => b.setButtonText(msg("transfer.copy")).onClick(async () => { try { await navigator.clipboard.writeText(link); showSyncNotice(msg("transfer.copied"), 5000); } catch { showSyncNotice(msg("transfer.copyFailed"), 7000); } })); }
-    this.timerEl = this.contentEl.createEl("p", { cls: "snapvault-sync-muted" }); this.statusEl = this.contentEl.createEl("p", { text: msg("pairing.waiting") }); this.requestEl = this.contentEl.createDiv();
-    new Setting(this.contentEl).addButton((b) => b.setButtonText(msg("pairing.cancel")).onClick(() => this.close()));
+    this.renderWaiting();
     this.timer = window.setInterval(() => { void this.tick(); }, 700); await this.tick();
   }
+  private showStartError(error: unknown): void {
+    this.stop(); this.contentEl.empty(); this.titleEl.setText(msg("pairing.hostTitle"));
+    this.contentEl.createEl("p", { cls: "sv-danger", text: `${msg("pairing.failed")} ${error instanceof Error ? error.message : String(error)}` });
+    new Setting(this.contentEl).addButton((b) => b.setButtonText(msg("common.close")).setCta().onClick(() => this.close()));
+  }
+  private setStatus(text: string, isError = false): void {
+    const el = this.statusEl; if (!el || !el.isConnected) return;
+    el.setText(text); if (isError) el.addClass("is-error"); else el.removeClass("is-error");
+  }
+  private renderWaiting(): void {
+    const session = this.session; if (!session) return;
+    this.contentEl.empty(); this.titleEl.setText(msg("pairing.hostTitle")); this.contentEl.createEl("p", { text: msg("pairing.codeIntro") });
+    this.contentEl.createEl("div", { cls: "snapvault-sync-code-value", text: session.code });
+    const sharedConnection = this.controller.state?.oss;
+    if (sharedConnection) {
+      this.contentEl.createEl("p", { cls: "snapvault-sync-pairing-hint", text: msg("pairing.hostHint", { source: msg(cloudProvider(sharedConnection) === "s3" ? "source.s3" : "source.oss") }) });
+      try {
+        const link = buildCloudPairingLink(sharedConnection, session.code);
+        new Setting(this.contentEl).setName(msg("transfer.copyLabel")).setDesc(msg("transfer.copyDesc")).addButton((b) => b.setButtonText(msg("transfer.copy")).onClick(async () => { try { await navigator.clipboard.writeText(link); showSyncNotice(msg("transfer.copied"), 5000); } catch { showSyncNotice(msg("transfer.copyFailed"), 7000); } }));
+      } catch { /* The one-time code still works even if a share link cannot be built. */ }
+    }
+    this.timerEl = this.contentEl.createEl("p", { cls: "snapvault-sync-muted" }); this.statusEl = this.contentEl.createEl("p", { cls: "snapvault-sync-pairing-status", text: msg("pairing.waiting") });
+    new Setting(this.contentEl).addButton((b) => b.setButtonText(msg("pairing.cancel")).onClick(() => this.close()));
+    if (this.timerEl.isConnected) this.timerEl.setText(msg("pairing.expires", { seconds: Math.max(0, Math.ceil((session.expiresAt - Date.now()) / 1000)) }));
+  }
   private async tick(): Promise<void> {
-    if (!this.session || !this.client || this.completed || this.busy) return; const remaining = Math.max(0, Math.ceil((this.session.expiresAt - Date.now()) / 1000)); this.timerEl.setText(msg("pairing.expires", { seconds: remaining }));
-    if (remaining <= 0) { this.statusEl.setText(msg("pairing.expired")); this.stop(); return; }
-    if (this.session.failed >= PAIRING_MAX_FAILURES) { this.statusEl.setText(msg("pairing.locked")); this.stop(); return; }
+    if (!this.session || !this.client || this.completed || this.busy) return;
+    const remaining = Math.max(0, Math.ceil((this.session.expiresAt - Date.now()) / 1000)); if (this.timerEl?.isConnected) this.timerEl.setText(msg("pairing.expires", { seconds: remaining }));
+    if (remaining <= 0) { this.setStatus(msg("pairing.expired"), true); this.stop(); return; }
+    if (this.session.failed >= PAIRING_MAX_FAILURES) { this.setStatus(msg("pairing.locked"), true); this.stop(); return; }
     if (this.pending) return;
     this.busy = true;
     try { const requests = await pollPairingRequests(this.client, this.session, new Date()); if (requests[0]) { this.pending = requests[0]; this.showRequest(requests[0]); } }
-    catch (error) { this.statusEl.setText(error instanceof Error ? error.message : String(error)); }
+    catch (error) { this.setStatus(error instanceof Error ? error.message : String(error), true); }
     finally { this.busy = false; }
   }
   private showRequest(request: PairingRequest): void {
-    this.requestEl.empty(); this.statusEl.setText(msg("pairing.request", { name: request.deviceName, platform: msg(request.platform === "desktop" ? "devices.platform.desktop" : "devices.platform.mobile") }));
-    new Setting(this.requestEl).addButton((b) => b.setButtonText(msg("pairing.allow")).setCta().onClick(async () => { try { if (!this.session || !this.client || !this.key || !this.pending) return; this.busy = true; await approvePairing(this.client, this.session, this.pending, this.key); this.completed = true; this.stop(); this.requestEl.empty(); this.statusEl.setText(msg("pairing.approved")); this.timerEl.empty(); this.onComplete(); } catch (error) { this.statusEl.setText(error instanceof Error ? error.message : String(error)); } finally { this.busy = false; } }))
-      .addButton((b) => b.setButtonText(msg("pairing.reject")).onClick(async () => { try { if (!this.session || !this.client || !this.pending) return; await rejectPairingRequest(this.client, this.session.sid, this.pending.rid); this.pending = undefined; this.requestEl.empty(); this.statusEl.setText(msg("pairing.rejected")); } catch (error) { this.statusEl.setText(error instanceof Error ? error.message : String(error)); } }));
+    const platform = msg(request.platform === "desktop" ? "devices.platform.desktop" : "devices.platform.mobile");
+    const requestText = msg("pairing.request", { name: request.deviceName, platform });
+    this.contentEl.empty(); this.titleEl.setText(msg("pairing.requestTitle"));
+    const card = this.contentEl.createDiv({ cls: "snapvault-sync-pairing-request is-active" }); const icon = card.createDiv({ cls: "snapvault-sync-pairing-request-icon" }); setIcon(icon, "shield-check"); icon.setAttribute("aria-hidden", "true");
+    const copy = card.createDiv({ cls: "snapvault-sync-pairing-request-copy" }); copy.createEl("strong", { text: requestText }); copy.createEl("p", { text: msg("pairing.requestHint") });
+    this.statusEl = this.contentEl.createEl("p", { cls: "snapvault-sync-pairing-status" });
+    const actions = this.contentEl.createDiv({ cls: "snapvault-sync-pairing-request-actions" });
+    const reject = actions.createEl("button", { text: msg("pairing.reject") });
+    const allow = actions.createEl("button", { cls: "mod-cta", text: msg("pairing.allow") });
+    showSyncNotice(requestText, 8000);
+    allow.onclick = async () => {
+      if (!this.session || !this.client || !this.key || !this.pending) return;
+      allow.disabled = true; reject.disabled = true; this.busy = true;
+      try { await approvePairing(this.client, this.session, this.pending, this.key); this.completed = true; this.stop(); this.onComplete(); this.showApproved(); }
+      catch (error) { this.setStatus(error instanceof Error ? error.message : String(error), true); if (allow.isConnected) allow.disabled = false; if (reject.isConnected) reject.disabled = false; }
+      finally { this.busy = false; }
+    };
+    reject.onclick = async () => {
+      if (!this.session || !this.client || !this.pending) return;
+      reject.disabled = true; allow.disabled = true; this.busy = true;
+      try { await rejectPairingRequest(this.client, this.session.sid, this.pending.rid); this.pending = undefined; this.busy = false; this.renderWaiting(); this.setStatus(msg("pairing.rejected")); }
+      catch (error) { this.setStatus(error instanceof Error ? error.message : String(error), true); if (allow.isConnected) allow.disabled = false; if (reject.isConnected) reject.disabled = false; this.busy = false; }
+    };
+  }
+  private showApproved(): void {
+    this.contentEl.empty(); this.titleEl.setText(msg("pairing.hostTitle"));
+    this.contentEl.createEl("p", { cls: "snapvault-sync-pairing-approved", text: msg("pairing.approved") });
+    new Setting(this.contentEl).addButton((b) => b.setButtonText(msg("common.close")).setCta().onClick(() => this.close()));
   }
   private stop(): void { if (this.timer !== undefined) { window.clearInterval(this.timer); this.timer = undefined; } }
-  onClose(): void { this.stop(); this.contentEl.empty(); if (!this.completed && this.session && this.client) void cancelPairing(this.client, this.session.sid); }
 }
-
 class OneTimeJoinModal extends Modal {
   private abort = new AbortController();
   constructor(app: App, private readonly controller: MobileSyncController, private readonly connection: MobileOssConnection, private readonly credential: CloudCredential | null, private readonly code: string, private readonly onJoined: () => void, private readonly reauthorize = false) { super(app); }
-  onOpen(): void { this.contentEl.addClass("snapvault-sync-view"); this.titleEl.setText(msg("pairing.joinTitle")); this.contentEl.createEl("p", { text: msg("pairing.waitingApproval") }); new Setting(this.contentEl).addButton((b) => b.setButtonText(msg("pairing.cancel")).onClick(() => this.close())); const pending = this.reauthorize ? this.controller.rejoinWithOneTimeCode(this.code, this.abort.signal) : this.controller.joinOneTime(this.connection, this.credential!, this.code, this.abort.signal); void pending.then(() => { showSyncNotice(msg("pairing.success"), 9000); this.onJoined(); this.close(); }).catch((error) => { if (!this.abort.signal.aborted) showSyncNotice(error instanceof Error ? error.message : String(error), 9000); }); }
+  onOpen(): void {
+    this.modalEl.addClass("snapvault-sync-pairing-modal"); this.contentEl.addClass("snapvault-sync-view"); this.titleEl.setText(msg("pairing.joinTitle"));
+    const status = this.contentEl.createEl("p", { cls: "snapvault-sync-pairing-status is-waiting", text: msg("pairing.requesting") });
+    this.contentEl.createEl("p", { cls: "snapvault-sync-pairing-hint", text: msg("pairing.joinHint") });
+    new Setting(this.contentEl).addButton((b) => b.setButtonText(msg("pairing.cancel")).onClick(() => this.close()));
+    const onSent = (): void => { if (status.isConnected && !this.abort.signal.aborted) status.setText(msg("pairing.waitingApproval")); };
+    const pending = this.reauthorize ? this.controller.rejoinWithOneTimeCode(this.code, this.abort.signal, onSent) : this.controller.joinOneTime(this.connection, this.credential!, this.code, this.abort.signal, onSent);
+    void pending.then(() => { showSyncNotice(msg("pairing.success"), 9000); this.onJoined(); this.close(); }).catch((error) => {
+      if (this.abort.signal.aborted) return;
+      const text = this.describeError(error); status.removeClass("is-waiting"); status.addClass("is-error"); status.setText(text); showSyncNotice(text, 9000);
+    });
+  }
+  private describeError(error: unknown): string {
+    const text = error instanceof Error ? error.message : String(error);
+    if (text === "No active pairing session") return msg("pairing.noActiveSession");
+    if (text === "Invalid six-digit pairing code") return msg("pairing.invalidCode");
+    if (text === msg("pairing.timeout")) return text;
+    return `${msg("pairing.failed")} ${text}`;
+  }
   onClose(): void { this.abort.abort(); this.contentEl.empty(); }
 }

@@ -28,5 +28,7 @@ describe("移动端冲突中心与同步源选择器回归", () => {
     const css = await read("styles.css");
     expect(css).toContain(".snapvault-sync-source-select-group { flex: 1 1 100%; width: 100%; min-width: 0; max-width: 100%; flex-wrap: nowrap; }");
     expect(css).not.toContain(".snapvault-sync-source-select-group .snapvault-sync-source-select { flex-basis: 100%; width: 100%; }");
+    expect(css).toContain(".snapvault-sync-source-select-group { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 0 1 auto; min-width: 0; margin-left: auto; }");
+    expect(css).toContain(".snapvault-sync-source-select-group .snapvault-sync-source-select { flex: 0 1 280px; width: auto; min-width: 190px; max-width: 340px; height: 33px; margin-left: 0;");
   });
 });
