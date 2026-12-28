@@ -2,7 +2,7 @@
 
 [中文](README.md) · **English**
 
-End-to-end encrypted multi-device sync for Obsidian. Use a desktop local folder / mounted NAS, Alibaba Cloud OSS or S3-compatible storage; mobile devices sync through cloud object storage. Your notes are encrypted before they leave the device, so the sync repository cannot read their contents.
+Sync your Obsidian vault across desktop and mobile with end-to-end encryption, using a local folder or mounted NAS, Alibaba Cloud OSS, or S3-compatible storage.
 
 > **SnapVault family｜Clear roles, independent data, your vault safeguarded.**  
 > **SnapVault Sync** focuses on end-to-end encrypted **sync**, keeping your notes consistent across desktop and mobile devices; it is not a replacement for backups. For scheduled backups, historical recovery points, verification and restoring older versions, pair it with its family companion **[SnapVault Backup](https://github.com/StayCurrent/snapvault-backup)**. Backup focuses on **backups** and does not sync; Sync never overwrites or deletes Backup recovery points. They use independent spaces, each doing its own job without interfering with the other.

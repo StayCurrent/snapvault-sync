@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.25 — 2026-12-28
+
+### iPad and tablet pairing visibility
+- Restored a clearly labeled **Add sync device** button in the device area (plus the short pairing explanation) so the host pairing flow does not depend on finding the smaller Show one-time code action on a device row.
+- Host pairing now replaces the waiting view with a full-window request card and an Allow access / Reject action as soon as a valid request arrives, and also raises a Notice. The request no longer appears only below the existing code and setup rows.
+- Host polling resumes immediately when the app returns to the foreground or regains focus. Building the optional share link can no longer prevent the polling loop from starting.
+- The host explicitly shows that the new device must use the same sync source, Bucket and Prefix and that closing the code window cancels the code.
+- The joining window now shows in-modal states: sending request, waiting for approval, and a persistent error on failure. Missing credentials, malformed codes and an absent active session are reported before or inside the window instead of leaving it stuck on “waiting for approval”.
+
+### Wide-screen source placement and device removal
+- At wide widths the sync-source label and select now stay adjacent and move together to the right edge instead of leaving an automatic gap between them. Narrow-screen same-row rules remain unchanged.
+- Removing another device now confirms inside the device list rather than through `window.confirm`; success shows a notice and refreshes the list on the same page. Cancellation leaves the row untouched, errors stay inline, and list auto-refresh pauses while a removal confirmation is open.
+- The community plugin description and bilingual README opening paragraph were shortened as part of this release candidate.
+
+### Validation
+- 31 test files and 129 tests passed; typecheck and production builds passed.
+- Added UI-structure regressions for the explicit Add device entry, host request view and foreground polling, inline join errors, wide-screen source grouping and in-place device removal.
+- Real iPad/Android pairing, the host approval prompt and visual layout still need device verification; no native Obsidian CUA access was available.
+
 ## 1.0.24 — 2026-12-27
 
 ### Mobile source selector and conflict handling

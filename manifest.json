@@ -1,9 +1,9 @@
 {
   "id": "snapvault-sync",
   "name": "SnapVault Sync",
-  "version": "1.0.24",
+  "version": "1.0.25",
   "minAppVersion": "1.11.4",
-  "description": "End-to-end encrypted multi-device sync for desktop and mobile notes. Use local/NAS, S3-compatible storage or Alibaba Cloud OSS with one-time pairing, file filters, conflict handling, sync history, safe config sync and seven-day encrypted recovery.",
+  "description": "Sync your Obsidian vault across desktop and mobile with end-to-end encryption, using a local folder or mounted NAS, Alibaba Cloud OSS, or S3-compatible storage.",
   "author": "StayCurrent",
   "authorUrl": "https://github.com/StayCurrent",
   "isDesktopOnly": false,

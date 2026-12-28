@@ -2,7 +2,7 @@
 
 **中文** · [English](README.en.md)
 
-为 Obsidian 提供端到端加密的多设备同步。支持桌面本地/NAS 目录、阿里云 OSS 和 S3 兼容存储；手机端通过云端对象存储同步。你的笔记在离开设备前加密，同步库本身无法读取笔记内容。
+让你的 Obsidian 知识库在桌面与手机之间实现端到端加密同步；可使用本地文件夹或挂载的 NAS、阿里云 OSS 或 S3 兼容存储。
 
 > **SnapVault 家族｜分工明确，互不干扰，为你的知识库保驾护航。**  
 > **SnapVault Sync** 专注于端到端加密的**同步**，让桌面与移动设备上的笔记保持一致；它不替代备份。需要定时备份、历史恢复点、校验与找回旧版本时，请配合使用家族插件 **[SnapVault Backup](https://github.com/StayCurrent/snapvault-backup)**。Backup 专注于**备份**，不执行同步；Sync 不会改写或删除 Backup 的恢复点。两者使用独立空间，各司其职、互不干扰。
