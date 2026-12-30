@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.27 — 2026-12-30
+
+### Fixed: sync status initialization error
+- Fixed the runtime error reported during sync: `Cannot access 'stopIcon' before initialization` in source, minified as `Cannot access 'i' before initialization`.
+- The sync status hero registered its live-progress listener while referencing the cleanup handle returned by that same registration. Because the listener runs synchronously and self-unsubscribes when its icon is detached from the page, rendering the sync page into a detached container accessed that handle before assignment and threw a temporal-dead-zone `ReferenceError`.
+- The cleanup handle is now declared before subscription, assigned immediately after registration, and used safely if the initial synchronous update has already detected a detached container. The subscription is then removed so detached pages do not leak listeners.
+- Applies to the shared status hero used by desktop local/NAS, desktop OSS/S3 and mobile OSS/S3. No sync protocol, encryption, cloud data or credentials changed.
+
+### Validation
+- Added regression tests that reproduce the detached-container failure and verify connected progress updates and cleanup after removal.
+- 33 test files and 132 tests passed; typecheck and production builds passed.
+
 ## 1.0.26 — 2026-12-28
 
 ### Obsidian community manifest compliance

@@ -1,6 +1,6 @@
 {
   "name": "snapvault-sync",
-  "version": "1.0.26",
+  "version": "1.0.27",
   "private": true,
   "description": "SnapVault Sync 1.0 — end-to-end encrypted multi-device sync for Obsidian across local/NAS, S3-compatible storage and Alibaba Cloud OSS.",
   "license": "MIT",
