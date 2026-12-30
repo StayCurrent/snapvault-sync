@@ -17,6 +17,8 @@ export interface SyncPreferences {
   maxConcurrency: number;
   deviceName: string;
   language: "auto" | "zh" | "en";
+  /** Opt-in large-file chunked object format. Older plugin versions cannot read newly chunked files. */
+  largeFileChunking: boolean;
 }
 
 export function defaultSyncPreferences(platform: SyncPlatform): SyncPreferences {
@@ -30,6 +32,7 @@ export function defaultSyncPreferences(platform: SyncPlatform): SyncPreferences 
     maxConcurrency: platform === "desktop" ? 8 : 4,
     deviceName: platform === "desktop" ? msg("runtime.auto1") : msg("runtime.auto2"),
     language: "auto",
+    largeFileChunking: false,
   };
 }
 
@@ -56,6 +59,7 @@ export function normalizeSyncPreferences(raw: unknown, platform: SyncPlatform): 
       ? Math.max(1, Math.min(hardCap, Math.floor(input.maxConcurrency))) : defaults.maxConcurrency,
     deviceName: name.length > 0 && name.length <= 80 ? name : defaults.deviceName,
     language: input.language === "zh" || input.language === "en" ? input.language : "auto",
+    largeFileChunking: input.largeFileChunking === true,
   };
 }
 

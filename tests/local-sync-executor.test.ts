@@ -6,6 +6,9 @@ import { EncryptedLocalRepository } from "../src/core/encrypted-local-repo";
 import { executeLocalSync, previewLocalSync, type LocalSyncInput } from "../src/core/local-sync-executor";
 import { EncryptedRecoveryStore } from "../src/core/recovery-store";
 import type { SyncBaseline } from "../src/core/sync-plan";
+import { expectedChunkCount } from "../src/core/chunked-blob";
+import { MemoryMergeBaseStore } from "../src/core/merge-base";
+import { MemoryBlobDownloadPartStore } from "../src/core/download-parts";
 
 const vaultId = "0123456789abcdef0123456789abcdef";
 const key = Uint8Array.from({ length: 32 }, (_, index) => (index * 17) & 255);
@@ -172,5 +175,62 @@ describe("本地/NAS 加密同步执行闭环", () => {
     expect(fourth.manifest.entries.map((entry) => entry.path)).toEqual(["asset.bin", "keep.md", "photo.jpg"]); expect(fourth.plan.actions).toEqual([]);
     expect(fourth.baselineEntries["photo.jpg"]).toMatchObject({ dormant: true });
     expect(await read(vaultA, "photo.jpg")).toBe("small-image");
+  });
+  it("opts into real chunked upload/download in the local executor without changing the manifest format", async () => {
+    const parts = new MemoryBlobDownloadPartStore();
+    const chunkRepo = new EncryptedLocalRepository(repoRoot, vaultId, "main", { largeFileChunking: true, chunkSize: 1024, chunkThreshold: 128, downloadParts: parts });
+    await chunkRepo.initialize();
+    const payload = Uint8Array.from({ length: 5000 }, (_, index) => index % 251);
+    await write(vaultA, "large.bin", payload);
+    const first = await executeLocalSync({ ...base(), repo: chunkRepo });
+    expect(first.manifest.entries).toMatchObject([{ path: "large.bin", size: payload.byteLength }]);
+    expect(await chunkRepo.listObjectDigests()).toEqual([]);
+    const sessionDirs = await fs.readdir(path.join(chunkRepo.namespaceDir, "chunks"));
+    let chunkCount = 0;
+    for (const session of sessionDirs) chunkCount += (await fs.readdir(path.join(chunkRepo.namespaceDir, "chunks", session))).filter((name) => name.endsWith(".json")).length;
+    expect(chunkCount).toBe(expectedChunkCount(payload.byteLength, 1024));
+    const digest = first.manifest.entries[0]!.objectDigest!;
+    const blobPath = path.join(chunkRepo.namespaceDir, "blobs", digest.slice(0, 2), `${digest}.json`);
+    expect((await fs.stat(blobPath)).isFile()).toBe(true);
+    const second = await executeLocalSync({ ...base(), repo: chunkRepo, vaultRoot: vaultB, deviceId: "device-phone-b2" });
+    expect(second.plan.counts.download).toBe(1);
+    expect(await fs.readFile(path.join(vaultB, "large.bin"))).toEqual(Buffer.from(payload));
+    expect(parts.parts.size).toBe(0);
+  });
+  it("downloads multiple files with a bounded concurrent window instead of serial network reads", async () => {
+    for (let index = 0; index < 12; index += 1) await write(vaultA, `many/file-${String(index).padStart(2, "0")}.md`, `payload-${index}`);
+    const uploaded = await executeLocalSync(base());
+    expect(uploaded.plan.counts.upload).toBe(12);
+    const original = repo.getBlob.bind(repo);
+    let active = 0; let peak = 0;
+    repo.getBlob = async (key, objectDigest, expectedHash, transfer) => {
+      active += 1; peak = Math.max(peak, active);
+      try { await new Promise((resolve) => setTimeout(resolve, 20)); return await original(key, objectDigest, expectedHash, transfer); }
+      finally { active -= 1; }
+    };
+    const downloaded = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2" });
+    expect(downloaded.plan.counts.download).toBe(12);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(4);
+    expect(await read(vaultB, "many/file-11.md")).toBe("payload-11");
+  });
+  it("auto-merges non-overlapping text edits when both devices have a saved base, and keeps both old versions in Recovery", async () => {
+    const basesA = new MemoryMergeBaseStore(); const basesB = new MemoryMergeBaseStore();
+    await write(vaultA, "shared.md", "line one\nline two\nline three\n");
+    const g1 = await executeLocalSync({ ...base(), mergeBaseStore: basesA });
+    const g2 = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", mergeBaseStore: basesB });
+    await write(vaultA, "shared.md", "LINE ONE from A\nline two\nline three\n");
+    const g3 = await executeLocalSync({ ...base(), baseline: baselineOf(g1.manifest.entries), mergeBaseStore: basesA });
+    await write(vaultB, "shared.md", "line one\nline two\nLINE THREE from B\n");
+    const g4 = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", baseline: baselineOf(g2.manifest.entries), mergeBaseStore: basesB });
+    expect(g3.manifest.generation).toBe(3); expect(g4.manifest.generation).toBe(4);
+    expect(g4.conflictCopies).toEqual([]);
+    expect(g4.plan.counts.conflict).toBe(0);
+    expect(await read(vaultB, "shared.md")).toBe("LINE ONE from A\nline two\nLINE THREE from B\n");
+    const remote = await executeLocalSync({ ...base(), baseline: baselineOf(g3.manifest.entries), mergeBaseStore: basesA });
+    expect(await read(vaultA, "shared.md")).toBe("LINE ONE from A\nline two\nLINE THREE from B\n");
+    expect(remote.conflictCopies).toEqual([]);
+    const recovery = await new EncryptedRecoveryStore(repoRoot, repo.namespaceDir, vaultId).list(key);
+    expect(recovery.filter((item) => item.originalPath === "shared.md" && item.reason === "overwritten").length).toBeGreaterThanOrEqual(2);
   });
 });

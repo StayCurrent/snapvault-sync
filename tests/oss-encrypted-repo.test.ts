@@ -24,6 +24,12 @@ export function memoryOss() {
     if (request.method === "GET" && url.searchParams.get("list-type") === "2") {
       const prefix = url.searchParams.get("prefix") ?? "";
       const keys = [...objects.keys()].filter((item) => item.startsWith(prefix)).sort();
+      const delimiter = url.searchParams.get("delimiter");
+      if (delimiter) {
+        const prefixes = [...new Set(keys.map((item) => item.slice(prefix.length).split(delimiter, 1)[0]!).filter(Boolean).map((item) => `${prefix}${item}${delimiter}`))].sort();
+        const xml = `<ListBucketResult>${prefixes.map((item) => `<CommonPrefixes><Prefix>${item}</Prefix></CommonPrefixes>`).join("")}<IsTruncated>false</IsTruncated></ListBucketResult>`;
+        return { status: 200, headers: {}, body: new TextEncoder().encode(xml) };
+      }
       const xml = `<ListBucketResult>${keys.map((item) => `<Contents><Key>${item}</Key></Contents>`).join("")}<IsTruncated>false</IsTruncated></ListBucketResult>`;
       return { status: 200, headers: {}, body: new TextEncoder().encode(xml) };
     }
@@ -79,6 +85,43 @@ describe("纯 Web 阿里云 OSS 加密仓库", () => {
     await expect(repo.publishMainHead(key, competing)).rejects.toThrow(/重新预检/);
     client.getWithMeta = original;
     expect((await repo.readMainHead(key))?.digest).toBe(g2.digest);
+  });
+  it("continues OSS commits when PutObject rejects If-Match, then verifies the stored head", async () => {
+    const fake = memoryOss();
+    let rejected = 0;
+    const transport: OssRestTransport = { async send(request) {
+      if (request.method === "PUT" && Object.keys(request.headers).some((name) => name.toLowerCase() === "if-match")) {
+        rejected += 1;
+        return { status: 400, headers: {}, body: new TextEncoder().encode("<Error><Code>NotImplemented</Code><Message>If-Match is not supported</Message></Error>") };
+      }
+      return fake.transport.send(request);
+    } };
+    const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, transport), vaultId);
+    const g1 = createSyncManifest({ vaultId, generation: 1, deviceId: "device-phone-a1", createdAt: "2026-12-25T10:00:00.000Z", entries: [] });
+    const g2 = createSyncManifest({ vaultId, generation: 2, deviceId: "device-phone-a1", createdAt: "2026-12-25T10:01:00.000Z", previousDigest: g1.digest, entries: [] });
+    const g3 = createSyncManifest({ vaultId, generation: 3, deviceId: "device-phone-a1", createdAt: "2026-12-25T10:02:00.000Z", previousDigest: g2.digest, entries: [] });
+    await repo.publishMainHead(key, g1);
+    await repo.publishMainHead(key, g2);
+    expect(rejected).toBe(1);
+    expect((await repo.readMainHead(key))?.digest).toBe(g2.digest);
+    await repo.publishMainHead(key, g3);
+    expect(rejected).toBe(1);
+    expect((await repo.readMainHead(key))?.digest).toBe(g3.digest);
+  });
+  it("stops after an OSS compatibility fallback if the post-write head check does not find its manifest", async () => {
+    const fake = memoryOss();
+    const transport: OssRestTransport = { async send(request) {
+      if (request.method === "PUT" && Object.keys(request.headers).some((name) => name.toLowerCase() === "if-match")) {
+        return { status: 400, headers: {}, body: new TextEncoder().encode("<Error><Code>NotImplemented</Code></Error>") };
+      }
+      return fake.transport.send(request);
+    } };
+    const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, transport), vaultId);
+    const g1 = createSyncManifest({ vaultId, generation: 1, deviceId: "device-phone-a1", createdAt: "2026-12-25T10:00:00.000Z", entries: [] });
+    const g2 = createSyncManifest({ vaultId, generation: 2, deviceId: "device-phone-a1", createdAt: "2026-12-25T10:01:00.000Z", previousDigest: g1.digest, entries: [] });
+    await repo.publishMainHead(key, g1);
+    repo.readMainHeadWithMeta = async () => ({ manifest: g1 });
+    await expect(repo.publishMainHead(key, g2)).rejects.toThrow(/重新预检/);
   });
   it("恢复区可校验读取、单项移除并在严格超过 7×24 小时后清理到期项", async () => {
     const fake = memoryOss();

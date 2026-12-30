@@ -20,14 +20,23 @@ function fromHex(value: string): Uint8Array {
 }
 
 export function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
+  // Converting one byte at a time builds a huge rope and is dramatically slower
+  // than the cipher itself for large attachments. Convert safe-sized binary
+  // chunks, then concatenate only the base64 result.
+  const parts: string[] = [];
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
+    parts.push(String.fromCharCode.apply(null, chunk as unknown as number[]));
+  }
+  return btoa(parts.join(""));
 }
 
 export function fromBase64(value: string): Uint8Array {
   const binary = atob(value);
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
 }
 
 function base32(bytes: Uint8Array): string {

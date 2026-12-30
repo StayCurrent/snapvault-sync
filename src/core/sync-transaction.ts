@@ -4,7 +4,7 @@ import { randomBytes } from "@noble/hashes/utils.js";
 import { isSyncCandidatePath, writeFileAtomic } from "./vault-fs";
 import { userError } from "../i18n/errors";
 
-type JournalStatus = "preparing" | "applying" | "applied";
+type JournalStatus = "preparing" | "applying" | "committing" | "applied";
 interface JournalOp {
   path: string;
   kind: "write" | "delete";
@@ -31,7 +31,7 @@ interface Journal {
  */
 export class LocalSyncTransaction {
   private readonly transactionDir: string;
-  private readonly operations = new Map<string, { kind: "write" | "delete"; data?: Uint8Array }>();
+  private readonly operations = new Map<string, { kind: "write" | "delete"; data?: Uint8Array; sourceFile?: string }>();
 
   constructor(private readonly vaultRoot: string, private readonly signal?: AbortSignal, private readonly recycleOriginal?: (relativePath: string) => Promise<void>, private readonly includeConfig = false) {
     if (!path.isAbsolute(vaultRoot)) throw userError("path.vaultRootAbsolute");
@@ -42,6 +42,16 @@ export class LocalSyncTransaction {
   stageWrite(relativePath: string, data: Uint8Array): void {
     this.assertWritablePath(relativePath);
     this.operations.set(relativePath, { kind: "write", data });
+  }
+
+  /** Persist a downloaded file immediately so the transaction does not retain all plaintext in memory. */
+  async stageWriteFile(relativePath: string, data: Uint8Array): Promise<void> {
+    this.assertWritablePath(relativePath);
+    const preload = path.join(this.transactionDir, "preload");
+    await fs.mkdir(preload, { recursive: true });
+    const sourceFile = path.join(preload, `${randomBytes(8).reduce((text, byte) => text + byte.toString(16).padStart(2, "0"), "")}.part`);
+    await fs.writeFile(sourceFile, data, { flag: "wx", mode: 0o600 });
+    this.operations.set(relativePath, { kind: "write", sourceFile });
   }
 
   /** 暂存删除；同样只在 commit 阶段执行。 */
@@ -63,11 +73,26 @@ export class LocalSyncTransaction {
     await writeFileAtomic(path.join(this.transactionDir, "journal.json"), new TextEncoder().encode(JSON.stringify(journal)));
   }
 
-  async commit(beforeCommitPoint?: () => Promise<void>): Promise<void> {
+  async commit(beforeCommitPoint?: () => Promise<void>, options: {
+    markCommitIntent?: boolean;
+    beforeCommitIntent?: () => Promise<void>;
+    onEnterCommitIntent?: () => Promise<void> | void;
+    verifyCommit?: () => Promise<"committed" | "not-committed" | "unknown">;
+  } = {}): Promise<void> {
     this.signal?.throwIfAborted();
     if (this.operations.size === 0) {
       // 纯上传同步没有本地文件操作，但仍需执行远端提交钩子。
-      if (beforeCommitPoint) await beforeCommitPoint();
+      await options.beforeCommitIntent?.();
+      if (options.markCommitIntent) await options.onEnterCommitIntent?.();
+      if (beforeCommitPoint) {
+        try { await beforeCommitPoint(); }
+        catch (error) {
+          const outcome = await LocalSyncTransaction.resolveOutcome(options.verifyCommit);
+          if (outcome === "committed") return;
+          if (outcome === "unknown") throw userError("commit.uncertain");
+          throw error;
+        }
+      }
       return;
     }
     await fs.mkdir(path.join(this.transactionDir, "backup"), { recursive: true });
@@ -95,7 +120,9 @@ export class LocalSyncTransaction {
         await fs.writeFile(path.join(this.transactionDir, "backup", backupFile), original, { flag: "wx", mode: 0o600 });
       }
       if (operation.kind === "write") {
-        await fs.writeFile(path.join(this.transactionDir, "staged", `${index}.new`), operation.data!, { flag: "wx", mode: 0o600 });
+        const stagedPath = path.join(this.transactionDir, "staged", `${index}.new`);
+        if (operation.sourceFile) await fs.rename(operation.sourceFile, stagedPath);
+        else await fs.writeFile(stagedPath, operation.data!, { flag: "wx", mode: 0o600 });
       }
       journal.ops.push({ path: relativePath, kind: operation.kind, originalExisted: original !== null, backupFile });
       index += 1;
@@ -113,23 +140,63 @@ export class LocalSyncTransaction {
         // 桌面适配器可把即将被替换/删除的原文件送入操作系统回收站；旧内容已在本事务 backup 中，失败仍可恢复。
         if (op.originalExisted && this.recycleOriginal) await this.recycleOriginal(op.path);
         if (op.kind === "write") {
-          const data = await fs.readFile(path.join(this.transactionDir, "staged", `${i}.new`));
-          await writeFileAtomic(target, new Uint8Array(data));
+          const stagedPath = path.join(this.transactionDir, "staged", `${i}.new`);
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          const handle = await fs.open(stagedPath, "r+");
+          try { await handle.sync(); } finally { await handle.close(); }
+          try { await fs.rename(stagedPath, target); }
+          catch {
+            // Windows adapters can reject replacing an open target. Fall back to
+            // the existing atomic rewrite path without retaining all files.
+            const data = await fs.readFile(stagedPath);
+            await writeFileAtomic(target, new Uint8Array(data));
+            await fs.rm(stagedPath, { force: true });
+          }
         } else {
           await fs.rm(target, { force: true });
         }
       }
-      // 可选的外部提交钩子（例如发布远端主 head）。它失败时 catches 会回滚全部本地变化。
-      if (beforeCommitPoint) await beforeCommitPoint();
-      // 阶段三：提交点。此标记成功落盘后，即使清理中断也不得再回滚为旧版本。
-      journal.status = "applied";
-      await this.saveJournal(journal);
     } catch (error) {
       // 失败时立即按完整 journal 回滚；若回滚本身失败，保留目录供下次启动恢复。
       await this.rollbackJournal(this.transactionDir, journal);
       throw error;
     }
+    try { await options.beforeCommitIntent?.(); }
+    catch (error) { await this.rollbackJournal(this.transactionDir, journal); throw error; }
+    if (options.markCommitIntent) {
+      try {
+        journal.status = "committing";
+        await this.saveJournal(journal);
+        await options.onEnterCommitIntent?.();
+      } catch (error) {
+        await this.rollbackJournal(this.transactionDir, journal);
+        throw error;
+      }
+    }
+    try { if (beforeCommitPoint) await beforeCommitPoint(); }
+    catch (error) {
+      if (options.markCommitIntent) {
+        const outcome = await LocalSyncTransaction.resolveOutcome(options.verifyCommit);
+        if (outcome === "committed") {
+          journal.status = "applied";
+          await this.saveJournal(journal);
+          await fs.rm(this.transactionDir, { recursive: true, force: true });
+          return;
+        }
+        if (outcome === "unknown") throw userError("commit.uncertain");
+      }
+      await this.rollbackJournal(this.transactionDir, journal);
+      throw error;
+    }
+    // 阶段三：提交点。此标记成功落盘后，即使清理中断也不得再回滚为旧版本。
+    journal.status = "applied";
+    await this.saveJournal(journal);
     await fs.rm(this.transactionDir, { recursive: true, force: true });
+  }
+
+  private static async resolveOutcome(verify?: () => Promise<"committed" | "not-committed" | "unknown">): Promise<"committed" | "not-committed" | "unknown"> {
+    if (!verify) return "unknown";
+    try { return await verify(); } catch { return "unknown"; }
   }
 
   private async rollbackJournal(directory: string, journal: Journal): Promise<void> {
@@ -156,18 +223,24 @@ export class LocalSyncTransaction {
     try { entries = await fs.readdir(base); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0; throw error; }
     let recovered = 0;
     for (const name of entries) {
+      // Persistent local caches (merge bases, download parts) live beside
+      // transaction directories and must never be treated as crash leftovers.
+      if (!name.startsWith("txn-")) continue;
       const directory = path.join(base, name);
       try {
         const journal = JSON.parse(await fs.readFile(path.join(directory, "journal.json"), "utf8")) as Journal;
-        if (journal.format !== "snapvault-sync-local-journal-v1") throw userError("journal.unknown");
+        // Local and mobile/cloud transactions share this hidden directory. Ignore
+        // another format; its owner has its own recovery pass.
+        if (journal.format !== "snapvault-sync-local-journal-v1") continue;
         if (journal.status === "applying") {
           const helper = new LocalSyncTransaction(vaultRoot);
           await helper.rollbackJournal(directory, journal);
           recovered += 1;
         } else {
-          // preparing：尚未触碰 Vault；applied：已经成功提交。两者都只需清残留。
+          // preparing：尚未触碰 Vault；committing：本地改动已应用，远端可能已提交，
+          // 启动时只能保留本地并清理备份，不能再回滚；applied 已经成功提交。
           await fs.rm(directory, { recursive: true, force: true });
-          if (journal.status === "applied") recovered += 1;
+          if (journal.status === "applied" || journal.status === "committing") recovered += 1;
         }
       } catch (error) {
         // 缺少 journal 的目录可能来自准备阶段极早崩溃，没有任何 Vault 变更，可安全清理临时文件。

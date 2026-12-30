@@ -1,9 +1,10 @@
-name: Draft GitHub release
+name: GitHub release
 
 on:
   push:
     tags:
       - "v*"
+      - "1.*"
   workflow_dispatch:
 
 permissions:
@@ -27,9 +28,18 @@ jobs:
           cp main.js desktop.js manifest.json styles.css dist/
           cd dist && zip -9 ../snapvault-sync-plugin.zip main.js desktop.js manifest.json styles.css && cd ..
           sha256sum snapvault-sync-plugin.zip main.js desktop.js manifest.json styles.css > SHA256SUMS.txt
-      - name: Upload release assets
+      - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "SnapVault Sync $GITHUB_REF_NAME"
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES="docs/RELEASE_NOTES_${VERSION}.md"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; refreshing assets."
+          elif [ -f "$NOTES" ]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "SnapVault Sync $VERSION" --notes-file "$NOTES"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "SnapVault Sync $VERSION" --generate-notes
+          fi
           gh release upload "$GITHUB_REF_NAME" snapvault-sync-plugin.zip main.js desktop.js manifest.json styles.css SHA256SUMS.txt --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

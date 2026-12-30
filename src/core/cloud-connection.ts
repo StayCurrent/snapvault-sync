@@ -17,6 +17,14 @@ export interface CloudCredential {
   securityToken?: string;
 }
 
+/** Form input where blank secret/token fields mean "keep the currently stored value". */
+export interface CloudCredentialInput {
+  accessKeyId: string;
+  accessKeySecret?: string;
+  securityToken?: string;
+  clearSessionToken?: boolean;
+}
+
 export interface ObjectStoreResponse {
   status: number;
   headers: Record<string, string>;
@@ -27,19 +35,28 @@ export interface ObjectStoreTransport {
   send(request: { method: string; url: string; headers: Record<string, string>; body?: Uint8Array }): Promise<ObjectStoreResponse>;
 }
 
+export interface ObjectStorePutResult {
+  etag?: string;
+  versionId?: string;
+  /** OSS accepted the write without its unsupported If-Match header; callers must verify the stored value. */
+  conditionalFallback?: boolean;
+}
+
 /** Shared contract implemented by both the Alibaba OSS V1 and S3 SigV4 clients. */
 export interface ObjectStoreClient {
   get(key: string): Promise<Uint8Array | null>;
-  put(key: string, data: Uint8Array, condition?: { ifMatch?: string; ifNoneMatch?: string }): Promise<void>;
+  put(key: string, data: Uint8Array, condition?: { ifMatch?: string; ifNoneMatch?: string }): Promise<ObjectStorePutResult>;
   delete(key: string): Promise<void>;
   listKeys(prefix?: string): Promise<string[]>;
-  getWithMeta(key: string): Promise<{ body: Uint8Array; etag: string } | null>;
+  /** Optional read-only listing of immediate child prefixes; falls back to listKeys when absent. */
+  listCommonPrefixes?(prefix?: string): Promise<string[]>;
+  getWithMeta(key: string): Promise<{ body: Uint8Array; etag: string; versionId?: string } | null>;
   checkAccess(): Promise<void>;
   setAbortSignal(signal?: AbortSignal): void;
 }
 
 export class ObjectStoreError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly retryAfterMs?: number) {
     super(message);
     this.name = "ObjectStoreError";
   }

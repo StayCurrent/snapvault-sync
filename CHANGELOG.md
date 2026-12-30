@@ -1,5 +1,56 @@
 # Changelog
 
+## 1.0.29 — 2026-12-30（已发布）
+
+1.0.28 was not published separately; all of its changes are included in this release.
+
+### Disconnect confirmation (requirement 49)
+- **Disconnect this device** now opens a shared in-app confirmation on desktop local/NAS, desktop OSS/S3 and mobile OSS/S3. It names the source and target without exposing secrets, explains the local baseline/key/credential removal, and states that cloud/shared-repository ciphertext is preserved.
+- Cancel, close, overlay dismissal and Esc do nothing. The confirm button has a separate destructive style and cancel receives initial focus. Confirmation is refused while sync is preparing or running.
+
+### Chunked download resume and lower memory
+- Completed validated plaintext chunks are kept in a local hidden download-parts cache for seven days. A restarted app or later sync verifies those chunks and downloads only missing blocks. Successful commits clear that cache; the cache never enters sync payloads.
+- Local transactions stage downloaded files on disk, move them into the journal staging area and apply with an fsynced rename (atomic rewrite fallback for open Windows targets). Mobile transactions use hidden preload/staged files instead of retaining every downloaded file in memory. Source uploads, mobile final writes/backups and Recovery copies may still load one file at a time, so this is not full streaming.
+- Whole-file legacy objects still download without chunk-level resume. Resume requires the existing opt-in chunk format.
+
+### Conservative automatic three-way text merge
+- Successful syncs cache `.md` / `.canvas` bases only on the local device in a hash-addressed hidden directory, pruned with the current manifest. No base is uploaded.
+- During execution, both-modified text conflicts auto-merge only with a verified base, valid UTF-8, non-overlapping line changes and bounded size/complexity. The merged result is uploaded and written locally without a conflict copy; both prior versions enter Recovery.
+- Overlapping changes, conflicting insertions, binary/invalid UTF-8, oversized files, complex diffs or a missing base fall back to the manual conflict center. Preview may still show a conflict before execution; auto-merge happens only when the text/base checks succeed.
+
+### Validation
+- Typecheck, production build and all **50 test files / 237 tests** passed. Real Android/iPad interaction, actual peak memory and real OSS/S3 large-file behavior remain unverified. Published on 2026-12-30 as GitHub tag and Release 1.0.29.
+
+## 1.0.28 — 2026-12-30（未单独发布，内容并入 1.0.29）
+
+### Existing cloud libraries and connection editing
+- Read-only library discovery now runs before cloud creation and during the connection check. Counts of usable, uninitialized and incomplete namespaces are shown without reading notes, paths, keys or secrets; empty, unfinished, unauthorized, cancelled and offline locations remain readable states.
+- Existing libraries are continued with the original/recovery code or a one-time code. Creating another independent library requires explicit confirmation and never overwrites or moves the old library. The one-time input also recognizes share links and points out a missing AccessKey ID or Secret separately.
+- Connected OSS/S3 pages now expose **Edit connection**. Credential, Endpoint, Region and addressing changes are verified read-only before saving and preserve the library, key, device identity, baseline, filter and history. Secret fields are blank by default and never echoed.
+- Bucket/Prefix changes are treated as a different location. The UI warns that the old library stays intact, requires a separate switch, clears only the active local connection, and does not reuse the old baseline. Closing the dialog aborts an in-flight check so it cannot save or switch later.
+
+### Sync experience
+- Added a manually triggered **Sync in background** action. It keeps previews, risk confirmations, progress and cancellation, and lets users leave the settings page while Obsidian stays open. It is not automatic sync or an OS-level background task.
+- The status area reports manifest generation separately from an OSS/S3 object VersionId when the provider returns one. Live upload/download rates use real byte progress and smoothed time samples.
+- Device-list auto, focus, authorization and manual refresh pause during sync; stale results are discarded and one refresh runs after the activity ends. Mutating page controls are disabled during sync, including newly rendered ones, while the persistent Notice Cancel button remains usable. Controllers still guard against concurrent sync.
+- Disabling pre-sync confirmation no longer bypasses confirmations for conflicts, deletions, large changes or one-way strategies. Fixed the direct-sync path that could leave the settings tab permanently busy after the first sync.
+
+### Weak-network and large-file reliability
+- Opt-in `largeFileChunking`, off by default. New uploads above 2 MiB use encrypted chunks, an encrypted container and resumable upload sessions. Legacy whole-file objects remain readable; the manifest, head, encryption and KDF formats are unchanged.
+- Per-chunk encrypted digest and plaintext hash validation; local upload checkpoints and remote sessions last seven days. Before resuming, the session identity, file size, chunk layout and presence of completed chunks are checked. Missing or mismatched records restart safely instead of publishing an incomplete head.
+- Chunked recovery v2 separates small metadata from encrypted blocks, so listing Recovery no longer downloads every large item. v1 Recovery remains readable. Chunk storage is isolated from legacy GC namespaces.
+- Added retry with bounded exponential backoff, jitter, Retry-After and cancellation for transient network/timeouts/rate limits/server failures only. Authentication, permission, conditional-write and integrity failures are not retried.
+- S3 head publication keeps strict ETag If-Match / If-None-Match conditions. Alibaba Cloud OSS rejects standard If-Match on PutObject with `NotImplemented`; after confirming that exact response, OSS now remembers the capability, publishes through its compatibility path after the repository's generation/previousDigest precheck, and reads the head back to verify the stored manifest. This avoids the 1.0.28 error that blocked every OSS update while keeping S3 strict. OSS cannot guarantee atomic mutual exclusion for simultaneous commits from multiple devices through this fallback; that limitation is documented. Transactions persist a `committing` intent before publishing; an unknown result keeps applied local changes and the journal, verifies the remote head, and is reported as uncertain rather than cancelled.
+- Local and mobile executors use a bounded sliding download window (4 files on desktop, 2 on mobile; large files one at a time) instead of serial per-action reads or prefetching the whole vault. Chunked files read up to 4 encrypted blocks concurrently. Cache cleanup validates head references, chunk containers, sessions and Recovery metadata before deleting; missing referenced blobs or damaged metadata stop cleanup.
+- Replaced per-byte Base64 string building with safe-sized binary chunks and a direct decode loop. On the local Node benchmark for an 8 MiB payload, encoding dropped from roughly 766 ms to 73 ms, decoding from 693 ms to 26 ms, and a full encrypted-record open from about 1.06 s to 161 ms. These are CPU-only measurements, not a guarantee for real networks or mobile devices.
+- Mobile cloud sync now refreshes the visible unified home host after completion, not the controller's detached standalone container. Conflict copies downloaded from another device therefore appear in the status card with their Resolve button, and the same conflict center actions were verified against the mobile adapter for keep-local, use-remote and manual merge.
+- Desktop local/NAS now uses the same full conflict center as OSS/S3 and mobile. It scans the actual Vault adapter instead of the possibly stale `TFile` index, so conflicts written directly by the filesystem sync transaction appear immediately. Text and binary conflicts support use-local, use-remote, manual merge and keep-both; overwritten/discarded versions enter encrypted Recovery first. The status card, configuration row and sync result all open this center, replacing the older text-only merge list.
+
+### Compatibility and validation limits
+- Older plugin clients cannot read newly chunked files. Upgrading or disabling chunking does not convert existing chunked files; disabling returns new uploads to the legacy format. All participating devices must upgrade and opt in.
+- Files are still read whole before chunking. Mobile source reads, local transaction backups and Recovery copies can still require whole-file memory; at the 1.0.28 stage, download resume after an app restart was not implemented (added in 1.0.29 for chunked objects only).
+- Typecheck, production build and all **46 test files / 219 tests** passed. Real OSS/S3 large-file transfers, native Obsidian layout, Android/iPad background behavior and mobile peak memory were not verified in this round. 1.0.28 was never separately released; its full changes are included in the 1.0.29 release published on 2026-12-30.
+
 ## 1.0.27 — 2026-12-30
 
 ### Fixed: sync status initialization error

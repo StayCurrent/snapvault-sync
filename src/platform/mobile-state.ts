@@ -24,6 +24,12 @@ export interface MobileStoredState {
   history?: SyncHistoryEntry[];
   /** 新加入且尚未建立基线：只允许双向或云端覆盖本地。 */
   newDevice?: boolean;
+  /** Last known main-manifest generation; shown as a sync-library version, never as an OSS object version. */
+  lastGeneration?: number;
+  /** Optional cloud object VersionId of the current main head, for checking in the provider console. */
+  lastObjectVersionId?: string;
+  /** Opt-in large-file chunked object format. Older plugin versions cannot read newly chunked files. */
+  largeFileChunking?: boolean;
 }
 export const MOBILE_STATE_KEY_PREFIX = "snapvault-sync:state:";
 
@@ -43,7 +49,7 @@ export class MobileStateStore {
       const baseline = value.baseline && value.baseline.entries && typeof value.baseline.entries === "object" ? { entries: value.baseline.entries } : defaults.baseline;
       const language = value.language === "zh" || value.language === "en" ? value.language : "auto";
       const history = Array.isArray(value.history) ? value.history.filter((entry): entry is SyncHistoryEntry => !!entry && typeof entry === "object" && typeof entry.at === "string" && typeof entry.deviceName === "string" && (entry.status === "success" || entry.status === "failed" || entry.status === "cancelled") && (entry.strategy === "bidirectional" || entry.strategy === "local-to-remote" || entry.strategy === "remote-to-local")) : undefined;
-      return { version: 1, deviceId: value.deviceId, deviceName: value.deviceName.slice(0, 80) || defaults.deviceName, baseline, ...(typeof value.lastSuccessAt === "string" ? { lastSuccessAt: value.lastSuccessAt } : {}), ...(oss ? { oss } : {}), confirmBeforeEverySync: value.confirmBeforeEverySync !== false, ...(typeof value.syncConfigFolder === "boolean" ? { syncConfigFolder: value.syncConfigFolder === true } : {}), ...(value.filter !== undefined ? { filter: normalizeSyncFilterSettings(value.filter) } : {}), strategy: value.strategy === "local-to-remote" || value.strategy === "remote-to-local" ? value.strategy : "bidirectional", language, ...(history ? { history } : {}), ...(value.newDevice === true ? { newDevice: true } : {}) };
+      return { version: 1, deviceId: value.deviceId, deviceName: value.deviceName.slice(0, 80) || defaults.deviceName, baseline, ...(typeof value.lastSuccessAt === "string" ? { lastSuccessAt: value.lastSuccessAt } : {}), ...(oss ? { oss } : {}), ...(typeof value.lastGeneration === "number" && Number.isSafeInteger(value.lastGeneration) && value.lastGeneration > 0 ? { lastGeneration: value.lastGeneration } : {}), ...(typeof value.lastObjectVersionId === "string" && value.lastObjectVersionId.length > 0 && value.lastObjectVersionId.length <= 256 ? { lastObjectVersionId: value.lastObjectVersionId } : {}), ...(typeof value.largeFileChunking === "boolean" ? { largeFileChunking: value.largeFileChunking === true } : {}), confirmBeforeEverySync: value.confirmBeforeEverySync !== false, ...(typeof value.syncConfigFolder === "boolean" ? { syncConfigFolder: value.syncConfigFolder === true } : {}), ...(value.filter !== undefined ? { filter: normalizeSyncFilterSettings(value.filter) } : {}), strategy: value.strategy === "local-to-remote" || value.strategy === "remote-to-local" ? value.strategy : "bidirectional", language, ...(history ? { history } : {}), ...(value.newDevice === true ? { newDevice: true } : {}) };
     } catch { return defaults; }
   }
   save(state: MobileStoredState): void { this.storage.setItem(this.key(), JSON.stringify(state)); }

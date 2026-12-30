@@ -8,7 +8,7 @@ export function formatTimestamp(value: string | number | Date | undefined): stri
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
 }
 /** 主界面黄色状态卡：与 Backup 的信息层级保持一致，具体操作仍由下方设置区承载。 */
-export function renderSyncHero(parent: HTMLElement, input: { target: string; targetDetail?: string; deviceName: string; lastSuccessAt?: string }): HTMLElement {
+export function renderSyncHero(parent: HTMLElement, input: { target: string; targetDetail?: string; deviceName: string; lastSuccessAt?: string; generation?: number; objectVersionId?: string }): HTMLElement {
   const hero = parent.createDiv({ cls: "snapvault-sync-hero" });
   const icon = hero.createDiv({ cls: "snapvault-sync-hero-icon", text: "✓" }); icon.setAttribute("aria-hidden", "true");
   // The subscriber runs synchronously before subscribe() returns. Keep the
@@ -27,8 +27,14 @@ export function renderSyncHero(parent: HTMLElement, input: { target: string; tar
   meta.createSpan({ text: msg("hero.lastSuccess", { time: formatTimestamp(input.lastSuccessAt) }) });
   meta.createSpan({ text: msg("hero.device", { device: input.deviceName }) });
   if (input.targetDetail) meta.createSpan({ cls: "snapvault-sync-hero-target", text: input.targetDetail });
+  if (input.generation !== undefined) meta.createSpan({ cls: "snapvault-sync-hero-version", text: msg("hero.syncVersion", { generation: input.generation }) });
+  if (input.objectVersionId) {
+    const compact = input.objectVersionId.length > 18 ? `${input.objectVersionId.slice(0, 10)}…${input.objectVersionId.slice(-6)}` : input.objectVersionId;
+    meta.createSpan({ cls: "snapvault-sync-hero-object-version", text: msg("hero.objectVersion", { id: compact }), attr: { title: input.generation !== undefined ? msg("hero.objectVersionTitle", { id: input.objectVersionId, generation: input.generation }) : input.objectVersionId } });
+  }
   const tags = hero.createDiv({ cls: "snapvault-sync-hero-tags" });
   tags.createSpan({ cls: "snapvault-sync-chip is-encrypted", text: msg("hero.encrypted") });
   tags.createSpan({ cls: "snapvault-sync-chip", text: input.target });
+  if (input.generation !== undefined) tags.createSpan({ cls: "snapvault-sync-chip is-version", text: msg("hero.versionTag", { generation: input.generation }) });
   return hero;
 }

@@ -17,11 +17,12 @@ class FakeElement {
     return this.parent ? this.parent.isConnected : this.connected;
   }
 
-  private child(tag: string, options?: { cls?: string; text?: string }): FakeElement {
+  private child(tag: string, options?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeElement {
     const element = new FakeElement(this);
     element.tag = tag;
     element.className = options?.cls ?? "";
     element.text = options?.text ?? "";
+    for (const [name, value] of Object.entries(options?.attr ?? {})) element.attributes[name] = value;
     this.children.push(element);
     return element;
   }
@@ -30,8 +31,8 @@ class FakeElement {
   className = "";
 
   createDiv(options?: { cls?: string }): FakeElement { return this.child("div", options); }
-  createSpan(options?: { cls?: string; text?: string }): FakeElement { return this.child("span", options); }
-  createEl(tag: string, options?: { cls?: string; text?: string }): FakeElement { return this.child(tag, options); }
+  createSpan(options?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeElement { return this.child("span", options); }
+  createEl(tag: string, options?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeElement { return this.child(tag, options); }
   setAttribute(name: string, value: string): void { this.attributes[name] = value; }
   setText(text: string): void { this.text = text; }
 }
@@ -73,5 +74,24 @@ describe("sync status hero live progress", () => {
     root.connected = true;
     startLiveSyncProgress();
     expect(icon.dataset.syncPhase).toBe("uploading");
+  });
+
+  it("shows manifest generation separately from the object store VersionId and degrades when no VersionId exists", () => {
+    const root = new FakeElement();
+    const versionId = "oss-version-0123456789abcdefghijklmnopqrstuvwxyz";
+    const hero = renderSyncHero(root as unknown as HTMLElement, { ...input, generation: 7, objectVersionId: versionId }) as unknown as FakeElement;
+    const meta = hero.children.find((child) => child.className.includes("snapvault-sync-hero-meta"))!;
+    const generation = meta.children.find((child) => child.className.includes("snapvault-sync-hero-version"))!;
+    const objectVersion = meta.children.find((child) => child.className.includes("snapvault-sync-hero-object-version"))!;
+    expect(generation.text).toContain("7");
+    expect(objectVersion.text).not.toBe(generation.text);
+    expect(objectVersion.attributes.title).toContain(versionId);
+    expect(objectVersion.attributes.title).toContain("7");
+
+    const withoutVersion = new FakeElement();
+    const plain = renderSyncHero(withoutVersion as unknown as HTMLElement, { ...input, generation: 7 }) as unknown as FakeElement;
+    const plainMeta = plain.children.find((child) => child.className.includes("snapvault-sync-hero-meta"))!;
+    expect(plainMeta.children.some((child) => child.className.includes("snapvault-sync-hero-version"))).toBe(true);
+    expect(plainMeta.children.some((child) => child.className.includes("snapvault-sync-hero-object-version"))).toBe(false);
   });
 });

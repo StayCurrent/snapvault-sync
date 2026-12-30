@@ -9,6 +9,8 @@ import { OssRestClient } from "../src/targets/oss-rest-client";
 import type { MobileVaultBackend } from "../src/platform/mobile-vault";
 import { executeMobileOssSync } from "../src/core/mobile-oss-executor";
 import { MobileSyncTransaction } from "../src/core/mobile-sync-transaction";
+import { expectedChunkCount } from "../src/core/chunked-blob";
+import { MemoryMergeBaseStore } from "../src/core/merge-base";
 
 const vaultId = "0123456789abcdef0123456789abcdef";
 const key = Uint8Array.from({ length: 32 }, (_, i) => i + 5);
@@ -85,5 +87,53 @@ describe("移动端 OSS 只读预检（不写 Vault）", () => {
     expect(new TextDecoder().decode(files.get("gone.md"))).toBe("gone-old");
     expect(files.has("new.md")).toBe(false);
     expect([...files.keys()].some((p) => p.startsWith(".snapvault-sync-local/"))).toBe(false);
+  });
+  it("mobile executor uses the opted-in chunk format and downloads it back byte-for-byte", async () => {
+    const fake = memoryOss();
+    const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, fake.transport as any), vaultId, "main", { largeFileChunking: true, chunkSize: 32, chunkThreshold: 0 });
+    const payload = Uint8Array.from({ length: 200 }, (_, index) => index % 251);
+    const files = new Map<string, Uint8Array>(); files.set("large.bin", payload);
+    const first = await executeMobileOssSync({ backend: mobileBackend(files), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: {} } });
+    expect(first.manifest.entries).toMatchObject([{ path: "large.bin", size: payload.byteLength }]);
+    expect([...fake.objects.keys()].some((item) => item.includes("/blobs/"))).toBe(true);
+    expect([...fake.objects.keys()].filter((item) => item.includes("/chunks/"))).toHaveLength(expectedChunkCount(payload.byteLength, 32));
+    const receiving = new Map<string, Uint8Array>();
+    await executeMobileOssSync({ backend: mobileBackend(receiving), repo, key, deviceId: "device-tablet-c3", strategy: "bidirectional", baseline: { entries: {} } });
+    expect(receiving.get("large.bin")).toEqual(payload);
+  });
+  it("uses the mobile download window for multiple files instead of serial reads", async () => {
+    const fake = memoryOss();
+    const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, fake.transport as any), vaultId);
+    const files = new Map<string, Uint8Array>();
+    for (let index = 0; index < 8; index += 1) files.set(`note-${index}.md`, new TextEncoder().encode(`mobile-${index}`));
+    await executeMobileOssSync({ backend: mobileBackend(files), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: {} } });
+    const original = repo.getBlob.bind(repo);
+    let active = 0; let peak = 0;
+    repo.getBlob = async (masterKey, objectDigest, expectedHash, transfer) => {
+      active += 1; peak = Math.max(peak, active);
+      try { await new Promise((resolve) => setTimeout(resolve, 20)); return await original(masterKey, objectDigest, expectedHash, transfer); }
+      finally { active -= 1; }
+    };
+    const receiving = new Map<string, Uint8Array>();
+    const result = await executeMobileOssSync({ backend: mobileBackend(receiving), repo, key, deviceId: "device-tablet-c3", strategy: "bidirectional", baseline: { entries: {} }, platform: "mobile" });
+    expect(result.downloaded).toBe(8);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(new TextDecoder().decode(receiving.get("note-7.md"))).toBe("mobile-7");
+  });
+  it("auto-merges non-overlapping mobile text edits when the base is cached locally", async () => {
+    const fake = memoryOss();
+    const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, fake.transport as any), vaultId);
+    const mobileA = new Map<string, Uint8Array>([[ "shared.md", new TextEncoder().encode("one\ntwo\nthree\n") ]]);
+    const mobileB = new Map<string, Uint8Array>(); const basesA = new MemoryMergeBaseStore(); const basesB = new MemoryMergeBaseStore();
+    const a1 = await executeMobileOssSync({ backend: mobileBackend(mobileA), repo, key, deviceId: "device-laptop-a1", strategy: "bidirectional", baseline: { entries: {} }, mergeBaseStore: basesA });
+    const b1 = await executeMobileOssSync({ backend: mobileBackend(mobileB), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: {} }, mergeBaseStore: basesB });
+    mobileA.set("shared.md", new TextEncoder().encode("ONE from A\ntwo\nthree\n"));
+    await executeMobileOssSync({ backend: mobileBackend(mobileA), repo, key, deviceId: "device-laptop-a1", strategy: "bidirectional", baseline: { entries: Object.fromEntries(a1.manifest.entries.map((entry) => [entry.path, { hash: entry.hash, size: entry.size }])) }, mergeBaseStore: basesA });
+    mobileB.set("shared.md", new TextEncoder().encode("one\ntwo\nTHREE from B\n"));
+    const merged = await executeMobileOssSync({ backend: mobileBackend(mobileB), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: Object.fromEntries(b1.manifest.entries.map((entry) => [entry.path, { hash: entry.hash, size: entry.size }])) }, mergeBaseStore: basesB });
+    expect(merged.conflictCopies).toEqual([]);
+    expect(new TextDecoder().decode(mobileB.get("shared.md"))).toBe("ONE from A\ntwo\nTHREE from B\n");
+    expect([...mobileB.keys()].some((path) => path.includes(".sync-conflict-"))).toBe(false);
   });
 });

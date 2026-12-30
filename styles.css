@@ -1043,3 +1043,79 @@
 @media (max-width: 720px) {
   .snapvault-sync-device-remove-actions button { flex: 1 1 auto; }
 }
+.snapvault-sync-controls-locked .checkbox-container {
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+/* 1.0.28：已有库重连、后台同步、版本与实时速率、暂停刷新、连接编辑。 */
+.snapvault-sync-view .is-hidden { display: none !important; }
+.snapvault-sync-operation-action { flex: 0 0 112px; }
+.snapvault-sync-view .snapvault-sync-operation-action .snapvault-sync-background {
+  width: 84px;
+  min-width: 0;
+  height: auto;
+  min-height: 29px;
+  padding: 4px 6px;
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  border-radius: 9px;
+  background: rgba(217, 119, 6, 0.07);
+  color: #8a5a17;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: normal;
+}
+.snapvault-sync-view .snapvault-sync-operation-action .snapvault-sync-background:hover { background: rgba(217, 119, 6, 0.15); }
+.theme-dark .snapvault-sync-view .snapvault-sync-operation-action .snapvault-sync-background { color: #e4bd83; }
+.snapvault-sync-background-hint { max-width: 84px; color: var(--text-faint); font-size: 9.5px; line-height: 1.35; text-align: center; }
+.snapvault-sync-hero-version { color: #92400e; font-weight: 650; font-variant-numeric: tabular-nums; }
+.theme-dark .snapvault-sync-hero-version { color: #e4bd83; }
+.snapvault-sync-hero-object-version { max-width: 100%; color: var(--text-muted); font-family: var(--font-monospace); font-size: 0.95em; overflow-wrap: anywhere; }
+.snapvault-sync-reconnect-panel {
+  margin: 10px 0 4px;
+  padding: 12px 13px;
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  border-left: 3px solid #d97706;
+  border-radius: 12px;
+  background: rgba(251, 191, 36, 0.07);
+}
+.snapvault-sync-reconnect-panel > strong { display: block; margin-bottom: 4px; color: #92400e; font-size: var(--font-ui-medium); }
+.theme-dark .snapvault-sync-reconnect-panel > strong { color: #e4bd83; }
+.snapvault-sync-reconnect-panel > p { margin: 0 0 8px; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.55; }
+.snapvault-sync-reconnect-code .setting-item:first-child { padding-top: 3px; border-top: 0; }
+.snapvault-sync-reconnect-panel .setting-item-description { overflow-wrap: anywhere; }
+.snapvault-sync-devices-note.snapvault-sync-devices-paused {
+  border-left-color: #d97706;
+  background: rgba(251, 191, 36, 0.07);
+  color: #8a5a17;
+}
+.theme-dark .snapvault-sync-devices-note.snapvault-sync-devices-paused { color: #e4bd83; }
+.snapvault-sync-connection-edit-modal .snapvault-sync-connection-result { margin-top: 8px; }
+.snapvault-sync-connection-edit-modal .setting-item-info { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .snapvault-sync-operation-action { flex-basis: 92px; padding-left: 8px; }
+  .snapvault-sync-view .snapvault-sync-operation-action .snapvault-sync-background { width: 68px; padding: 4px 5px; font-size: 10.5px; }
+  .snapvault-sync-background-hint { max-width: 68px; font-size: 9px; }
+  .snapvault-sync-reconnect-panel { padding: 10px 9px; }
+  .snapvault-sync-reconnect-panel .setting-item { align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+  .snapvault-sync-reconnect-panel .setting-item-control { flex: 1 1 100%; justify-content: flex-start; flex-wrap: wrap; }
+  .snapvault-sync-reconnect-panel .setting-item-control button { white-space: normal; }
+  .snapvault-sync-hero-object-version { flex-basis: 100%; }
+}
+
+/* 1.0.29：断开本机前的明确确认。 */
+.snapvault-sync-disconnect-lead { margin: 0 0 10px; color: var(--text-normal); font-size: var(--font-ui-medium); line-height: 1.6; }
+.snapvault-sync-disconnect-target { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--background-modifier-border); border-left: 3px solid #d97706; border-radius: 10px; background: var(--background-secondary); overflow-wrap: anywhere; }
+.snapvault-sync-disconnect-target-label { margin-bottom: 3px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.snapvault-sync-disconnect-target strong { display: block; color: var(--text-normal); font-size: var(--font-ui-small); line-height: 1.5; }
+.snapvault-sync-disconnect-effect, .snapvault-sync-disconnect-rejoin { margin: 0 0 9px; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.6; }
+.snapvault-sync-disconnect-error { margin: 8px 0 0; padding: 8px 10px; border: 1px solid rgba(220,38,38,.25); border-radius: 8px; background: rgba(220,38,38,.05); line-height: 1.5; }
+.snapvault-sync-disconnect-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--background-modifier-border); }
+.snapvault-sync-disconnect-actions button { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 6px 14px; border-radius: 9px; }
+.snapvault-sync-disconnect-actions button.mod-warning { color: #fff; background: #b91c1c; border-color: #991b1b; font-weight: 700; }
+.snapvault-sync-disconnect-actions button.mod-warning:hover { background: #991b1b; }
+@media (max-width: 720px) {
+  .snapvault-sync-disconnect-actions button { flex: 1 1 auto; }
+}

@@ -1,8 +1,9 @@
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { ObjectStoreError, type ObjectStoreClient, type ObjectStoreResponse, type ObjectStoreTransport } from "../core/cloud-connection";
+import { ObjectStoreError, type ObjectStoreClient, type ObjectStorePutResult, type ObjectStoreResponse, type ObjectStoreTransport } from "../core/cloud-connection";
 import { toHex, utf8 } from "../core/sync-code";
 import { syncErrorMessage } from "../i18n/errors";
+import { DEFAULT_RETRY_POLICY, retryAfterMsFromHeaders, withRetry, type RetryPolicy } from "../core/retry";
 
 export interface S3RestConfig {
   region: string;
@@ -14,10 +15,11 @@ export interface S3RestConfig {
   sessionToken?: string;
   /** S3-compatible providers commonly require path-style. Defaults to true when omitted. */
   pathStyle?: boolean;
+  retry?: Partial<RetryPolicy>;
 }
 
 export class S3RestError extends ObjectStoreError {
-  constructor(status: number, message: string) { super(status, message); this.name = "S3RestError"; }
+  constructor(status: number, message: string, retryAfterMs?: number) { super(status, message, retryAfterMs); this.name = "S3RestError"; }
 }
 
 const EMPTY_PAYLOAD_HASH = toHex(sha256(new Uint8Array()));
@@ -64,6 +66,7 @@ export class S3RestClient implements ObjectStoreClient {
   private readonly basePath: string;
   private readonly prefix: string;
   private readonly pathStyle: boolean;
+  private readonly retry: RetryPolicy;
   private signal?: AbortSignal;
 
   constructor(private readonly config: S3RestConfig, private readonly transport: ObjectStoreTransport, private readonly now: () => Date = () => new Date()) {
@@ -71,6 +74,7 @@ export class S3RestClient implements ObjectStoreClient {
     if (!S3_BUCKET.test(bucket)) throw new Error(syncErrorMessage("s3.bucketInvalid"));
     const region = config.region.trim().toLowerCase();
     if (!S3_REGION.test(region)) throw new Error(syncErrorMessage("s3.regionInvalid"));
+    this.retry = { ...DEFAULT_RETRY_POLICY, ...(config.retry ?? {}) };
     if (!config.accessKeyId.trim() || !config.accessKeySecret) throw new Error(syncErrorMessage("s3.credentials"));
     this.prefix = (config.prefix ?? "").trim().replace(/^\/+|\/+$/g, "");
     this.pathStyle = config.pathStyle !== false;
@@ -120,6 +124,9 @@ export class S3RestClient implements ObjectStoreClient {
   }
 
   private async request(method: string, key: string, body?: Uint8Array, parameters: readonly (readonly [string, string])[] = [], extraHeaders: Record<string, string> = {}): Promise<ObjectStoreResponse> {
+    return withRetry(() => this.requestOnce(method, key, body, parameters, extraHeaders), { policy: this.retry, signal: this.signal });
+  }
+  private async requestOnce(method: string, key: string, body?: Uint8Array, parameters: readonly (readonly [string, string])[] = [], extraHeaders: Record<string, string> = {}): Promise<ObjectStoreResponse> {
     this.signal?.throwIfAborted();
     const requestDate = this.now();
     if (!Number.isFinite(requestDate.getTime())) throw new Error(syncErrorMessage("s3.requestFailed", { status: 0 }));
@@ -146,6 +153,7 @@ export class S3RestClient implements ObjectStoreClient {
       : await pending;
     signal?.throwIfAborted();
     if (response.status >= 200 && response.status < 300) return response;
+    const retryAfterMs = retryAfterMsFromHeaders(response.headers);
     if (response.status === 404) throw new S3RestError(404, syncErrorMessage("s3.notFound"));
     if (response.status === 400 || response.status === 401 || response.status === 403) {
       const xml = new TextDecoder().decode(response.body);
@@ -154,7 +162,8 @@ export class S3RestClient implements ObjectStoreClient {
       throw new S3RestError(response.status, syncErrorMessage("s3.requestDetail", { status: response.status, code, message: message.slice(0, 240) }));
     }
     if (response.status === 301 || response.status === 307 || response.status === 308) throw new S3RestError(response.status, syncErrorMessage("s3.redirect", { status: response.status }));
-    if (response.status >= 500) throw new S3RestError(response.status, syncErrorMessage("s3.serverUnavailable", { status: response.status }));
+    if (response.status === 408 || response.status === 425 || response.status === 429) throw new S3RestError(response.status, syncErrorMessage("s3.serverUnavailable", { status: response.status }), retryAfterMs);
+    if (response.status >= 500) throw new S3RestError(response.status, syncErrorMessage("s3.serverUnavailable", { status: response.status }), retryAfterMs);
     throw new S3RestError(response.status, syncErrorMessage("s3.requestFailed", { status: response.status }));
   }
 
@@ -163,20 +172,24 @@ export class S3RestClient implements ObjectStoreClient {
     catch (error) { if (error instanceof ObjectStoreError && error.status === 404) return null; throw error; }
   }
 
-  async getWithMeta(key: string): Promise<{ body: Uint8Array; etag: string } | null> {
+  async getWithMeta(key: string): Promise<{ body: Uint8Array; etag: string; versionId?: string } | null> {
     try {
       const response = await this.request("GET", key);
       const etag = header(response.headers, "etag");
       if (!etag) throw new Error(syncErrorMessage("s3.noEtag"));
-      return { body: response.body, etag };
+      const versionId = header(response.headers, "x-amz-version-id");
+      return { body: response.body, etag, ...(versionId ? { versionId } : {}) };
     } catch (error) { if (error instanceof ObjectStoreError && error.status === 404) return null; throw error; }
   }
 
-  async put(key: string, data: Uint8Array, condition?: { ifMatch?: string; ifNoneMatch?: string }): Promise<void> {
+  async put(key: string, data: Uint8Array, condition?: { ifMatch?: string; ifNoneMatch?: string }): Promise<ObjectStorePutResult> {
     const extra: Record<string, string> = {};
     if (condition?.ifMatch) extra["if-match"] = condition.ifMatch;
     if (condition?.ifNoneMatch) extra["if-none-match"] = condition.ifNoneMatch;
-    await this.request("PUT", key, data, [], extra);
+    const response = condition?.ifMatch || condition?.ifNoneMatch ? await this.requestOnce("PUT", key, data, [], extra) : await this.request("PUT", key, data, [], extra);
+    const etag = header(response.headers, "etag");
+    const versionId = header(response.headers, "x-amz-version-id");
+    return { ...(etag ? { etag } : {}), ...(versionId ? { versionId } : {}) };
   }
 
   async delete(key: string): Promise<void> {
@@ -202,6 +215,27 @@ export class S3RestClient implements ObjectStoreClient {
       token = next;
     }
     return keys;
+  }
+
+  /** List immediate object prefixes with ListObjectsV2 delimiter for read-only library discovery. */
+  async listCommonPrefixes(prefix = ""): Promise<string[]> {
+    const prefixes: string[] = [];
+    const base = this.prefix ? `${this.prefix}/` : "";
+    let token = "";
+    for (let page = 0; page < 10000; page += 1) {
+      const parameters: Array<[string, string]> = [["list-type", "2"], ["max-keys", "1000"], ["delimiter", "/"], ["prefix", `${base}${prefix}`]];
+      if (token) parameters.push(["continuation-token", token]);
+      const response = await this.request("GET", "", undefined, parameters);
+      const xml = new TextDecoder().decode(response.body);
+      for (const match of xml.matchAll(/<(?:[\w-]+:)?CommonPrefixes>[\s\S]*?<(?:[\w-]+:)?Prefix>([\s\S]*?)<\/(?:[\w-]+:)?Prefix>[\s\S]*?<\/(?:[\w-]+:)?CommonPrefixes>/g)) {
+        const decoded = decodeXml(match[1]!);
+        if (decoded.startsWith(base)) prefixes.push(decoded.slice(base.length));
+      }
+      const next = xmlTag(xml, "NextContinuationToken");
+      if (!next) break;
+      token = next;
+    }
+    return prefixes;
   }
 
   async checkAccess(): Promise<void> {

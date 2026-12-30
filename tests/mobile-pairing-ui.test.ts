@@ -37,6 +37,7 @@ describe("移动端一次性配对入口与 iPad 可见性回归", () => {
     expect(source).toContain('msg("devices.removeConfirmAction")');
     expect(source).toContain('msg("devices.removed"');
     expect(source).toContain("await refresh()");
-    expect(source).toContain("if (refreshButton.disabled || confirmingRemoval) return;");
+    expect(source).toContain("if (confirmingRemoval || isSyncActivityActive() || refreshButton.disabled) return;");
+    expect(source).toContain('msg("devices.pausedDuringSync")');
   });
 });

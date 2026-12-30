@@ -4,7 +4,7 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
-export interface PairingStore { get(key: string): Promise<Uint8Array | null>; put(key: string, data: Uint8Array): Promise<void>; delete(key: string): Promise<void>; listKeys(prefix?: string): Promise<string[]>; }
+export interface PairingStore { get(key: string): Promise<Uint8Array | null>; put(key: string, data: Uint8Array): Promise<unknown>; delete(key: string): Promise<void>; listKeys(prefix?: string): Promise<string[]>; }
 import { fromBase64, toBase64, toHex, utf8 } from "./sync-code";
 
 export const PAIRING_ROOT = ".snapvault/sync/pairing/v1";

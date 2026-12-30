@@ -3,16 +3,27 @@ import {
   createVaultKey,
   decryptSyncObject,
   encryptSyncObject,
+  fromBase64,
   fromUtf8,
   generateSyncCode,
   normalizeSyncCode,
   toHex,
+  toBase64,
   unwrapVaultKey,
   utf8,
   vaultIdForCode,
 } from "../src/core/sync-code";
 
 describe("SnapVault Sync code and E2EE envelope", () => {
+  it("round-trips binary Base64 across chunk boundaries without shifting bytes", () => {
+    for (const length of [0, 1, 2, 3, 32767, 32768, 32769, 1024 * 1024 + 3]) {
+      const bytes = Uint8Array.from({ length }, (_, index) => (index * 31 + 17) & 255);
+      const encoded = toBase64(bytes);
+      expect(encoded).toBe(Buffer.from(bytes).toString("base64"));
+      expect(fromBase64(encoded)).toEqual(bytes);
+    }
+  });
+
   it("generates a high-entropy human-readable code and normalizes copy/paste aliases", () => {
     const code = generateSyncCode();
     expect(code).toMatch(/^SV(?:-[0-9A-HJKMNP-TV-Z]{4}){6}-[0-9A-HJKMNP-TV-Z]{2}$/);

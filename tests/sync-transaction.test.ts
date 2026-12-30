@@ -82,4 +82,71 @@ describe("本地同步事务与崩溃恢复", () => {
     expect(await fs.readFile(path.join(root, "Notes", "gone.md"), "utf8")).toBe("to be removed");
     await expect(fs.readdir(path.join(root, ".snapvault-sync-local"))).rejects.toThrow();
   });
+
+  it("keeps applied local changes when the remote commit outcome is unknown", async () => {
+    const tx = new LocalSyncTransaction(root);
+    tx.stageWrite("Notes/keep.md", utf8("committed new content"));
+    await expect(tx.commit(async () => { throw new Error("connection reset"); }, {
+      markCommitIntent: true,
+      onEnterCommitIntent: () => {},
+      verifyCommit: async () => "unknown",
+    })).rejects.toThrow();
+    expect(await fs.readFile(path.join(root, "Notes", "keep.md"), "utf8")).toBe("committed new content");
+    const dirs = await fs.readdir(path.join(root, ".snapvault-sync-local"));
+    expect(dirs).toHaveLength(1);
+    const journal = JSON.parse(await fs.readFile(path.join(root, ".snapvault-sync-local", dirs[0]!, "journal.json"), "utf8")) as { status: string };
+    expect(journal.status).toBe("committing");
+    expect(await LocalSyncTransaction.recoverPending(root)).toBe(1);
+    expect(await fs.readFile(path.join(root, "Notes", "keep.md"), "utf8")).toBe("committed new content");
+    expect(await fs.readdir(path.join(root, ".snapvault-sync-local"))).toEqual([]);
+  });
+
+  it("confirms a committed remote result and rolls back only when the old head is verified", async () => {
+    const committed = new LocalSyncTransaction(root);
+    committed.stageWrite("Notes/keep.md", utf8("confirmed committed"));
+    await committed.commit(async () => { throw new Error("response lost"); }, { markCommitIntent: true, onEnterCommitIntent: () => {}, verifyCommit: async () => "committed" });
+    expect(await fs.readFile(path.join(root, "Notes", "keep.md"), "utf8")).toBe("confirmed committed");
+
+    const rolledBack = new LocalSyncTransaction(root);
+    rolledBack.stageWrite("Notes/keep.md", utf8("not committed"));
+    await expect(rolledBack.commit(async () => { throw new Error("request rejected"); }, { markCommitIntent: true, onEnterCommitIntent: () => {}, verifyCommit: async () => "not-committed" })).rejects.toThrow();
+    expect(await fs.readFile(path.join(root, "Notes", "keep.md"), "utf8")).toBe("confirmed committed");
+    expect(await fs.readdir(path.join(root, ".snapvault-sync-local"))).toEqual([]);
+  });
+
+  it("leaves a mobile/cloud format journal in the shared hidden directory for its owner", async () => {
+    const mobileDir = path.join(root, ".snapvault-sync-local", "txn-mobile-owner");
+    await fs.mkdir(mobileDir, { recursive: true });
+    await fs.writeFile(path.join(mobileDir, "journal.json"), JSON.stringify({ format: "snapvault-sync-mobile-journal-v1", id: "txn-mobile-owner", status: "applying", ops: [] }));
+    const tx = new LocalSyncTransaction(root);
+    tx.stageWrite("Notes/keep.md", utf8("local committed"));
+    await tx.commit();
+    expect(await LocalSyncTransaction.recoverPending(root)).toBe(0);
+    expect(await fs.readFile(path.join(root, "Notes", "keep.md"), "utf8")).toBe("local committed");
+    expect((await fs.stat(path.join(mobileDir, "journal.json"))).isFile()).toBe(true);
+  });
+  it("adopts a downloaded file staged on disk and leaves no preload artifacts after commit", async () => {
+    const tx = new LocalSyncTransaction(root);
+    await tx.stageWriteFile("Notes/downloaded.md", utf8("downloaded via disk staging"));
+    await tx.stageDelete("Notes/gone.md");
+    expect(await fs.readFile(path.join(root, "Notes", "keep.md"), "utf8")).toBe("old");
+    expect(await fs.readFile(path.join(root, "Notes", "gone.md"), "utf8")).toBe("to be removed");
+    await tx.commit();
+    expect(await fs.readFile(path.join(root, "Notes", "downloaded.md"), "utf8")).toBe("downloaded via disk staging");
+    await expect(fs.stat(path.join(root, "Notes", "gone.md"))).rejects.toThrow();
+    expect(await fs.readdir(path.join(root, ".snapvault-sync-local"))).toEqual([]);
+  });
+  it("does not delete merge-base or download-part caches during crash recovery, but removes an orphan transaction preload", async () => {
+    const base = path.join(root, ".snapvault-sync-local");
+    await fs.mkdir(path.join(base, "merge-base"), { recursive: true });
+    await fs.mkdir(path.join(base, "download-parts"), { recursive: true });
+    await fs.mkdir(path.join(base, "txn-orphan-preload", "preload"), { recursive: true });
+    await fs.writeFile(path.join(base, "merge-base", "keep.base"), "base");
+    await fs.writeFile(path.join(base, "download-parts", "part.part"), "part");
+    await fs.writeFile(path.join(base, "txn-orphan-preload", "preload", "lost.part"), "lost");
+    expect(await LocalSyncTransaction.recoverPending(root)).toBe(0);
+    expect(await fs.readFile(path.join(base, "merge-base", "keep.base"), "utf8")).toBe("base");
+    expect(await fs.readFile(path.join(base, "download-parts", "part.part"), "utf8")).toBe("part");
+    await expect(fs.stat(path.join(base, "txn-orphan-preload"))).rejects.toThrow();
+  });
 });

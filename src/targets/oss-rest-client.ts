@@ -2,13 +2,14 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha1 } from "@noble/hashes/legacy.js";
 import { toBase64 } from "../core/sync-code";
 import { utf8 } from "../core/sync-code";
-import { ObjectStoreError, type ObjectStoreClient, type ObjectStoreResponse, type ObjectStoreTransport } from "../core/cloud-connection";
+import { ObjectStoreError, type ObjectStoreClient, type ObjectStorePutResult, type ObjectStoreResponse, type ObjectStoreTransport } from "../core/cloud-connection";
 import { syncErrorMessage } from "../i18n/errors";
+import { DEFAULT_RETRY_POLICY, retryAfterMsFromHeaders, withRetry, type RetryPolicy } from "../core/retry";
 
-export interface OssRestConfig { region: string; bucket: string; prefix?: string; endpoint?: string; accessKeyId: string; accessKeySecret: string; securityToken?: string; }
+export interface OssRestConfig { region: string; bucket: string; prefix?: string; endpoint?: string; accessKeyId: string; accessKeySecret: string; securityToken?: string; retry?: Partial<RetryPolicy>; }
 export type OssRestResponse = ObjectStoreResponse;
 export type OssRestTransport = ObjectStoreTransport;
-export class OssRestError extends ObjectStoreError { constructor(status: number, message: string) { super(status, message); this.name = "OssRestError"; } }
+export class OssRestError extends ObjectStoreError { constructor(status: number, message: string, retryAfterMs?: number) { super(status, message, retryAfterMs); this.name = "OssRestError"; } }
 
 function encodePath(value: string): string { return value.split("/").map((part) => encodeURIComponent(part).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join("/"); }
 function header(headers: Record<string, string>, name: string): string { const found = Object.entries(headers).find(([key]) => key.toLowerCase() === name.toLowerCase()); return found?.[1] ?? ""; }
@@ -21,11 +22,14 @@ function header(headers: Record<string, string>, name: string): string { const f
 export class OssRestClient implements ObjectStoreClient {
   private readonly origin: string;
   private readonly prefix: string;
+  private readonly retry: RetryPolicy;
   private signal?: AbortSignal;
+  private ifMatchUnsupported = false;
   constructor(private readonly config: OssRestConfig, private readonly transport: OssRestTransport) {
     if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(config.bucket)) throw new Error(syncErrorMessage("oss.bucketInvalid"));
     const region = config.region.trim().replace(/^oss-/, "");
     if (!/^[a-z0-9][a-z0-9-]{1,46}$/.test(region)) throw new Error(syncErrorMessage("oss.regionInvalid"));
+    this.retry = { ...DEFAULT_RETRY_POLICY, ...(config.retry ?? {}) };
     if (!config.accessKeyId.trim() || !config.accessKeySecret) throw new Error(syncErrorMessage("oss.credentials"));
     this.prefix = (config.prefix ?? "").trim().replace(/^\/+|\/+$/g, "");
     // 自定义 Endpoint 仅接受 HTTPS origin，防止把签名头发到任意带路径地址。
@@ -49,6 +53,9 @@ export class OssRestClient implements ObjectStoreClient {
   /** 由同步任务设置；每次网络请求开始及响应返回后检查，取消时立即拒绝等待。 */
   setAbortSignal(signal?: AbortSignal): void { this.signal = signal; }
   private async request(method: string, key: string, body?: Uint8Array, query = "", extraHeaders: Record<string,string> = {}, bucketRequest = false): Promise<OssRestResponse> {
+    return withRetry(() => this.requestOnce(method, key, body, query, extraHeaders, bucketRequest), { policy: this.retry, signal: this.signal });
+  }
+  private async requestOnce(method: string, key: string, body?: Uint8Array, query = "", extraHeaders: Record<string,string> = {}, bucketRequest = false): Promise<OssRestResponse> {
     this.signal?.throwIfAborted();
     const headers: Record<string, string> = { Date: new Date().toUTCString() };
     if (body) headers["Content-Type"] = "application/octet-stream";
@@ -63,6 +70,7 @@ export class OssRestClient implements ObjectStoreClient {
     const response = signal ? await Promise.race([pending, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason ?? new DOMException("Aborted", "AbortError")), { once: true }))]) : await pending;
     signal?.throwIfAborted();
     if (response.status >= 200 && response.status < 300) return response;
+    const retryAfterMs = retryAfterMsFromHeaders(response.headers);
     if (response.status === 404) throw new OssRestError(404, syncErrorMessage("oss.notFound"));
     if (response.status === 400 || response.status === 401 || response.status === 403) {
       const xml = new TextDecoder().decode(response.body);
@@ -70,27 +78,49 @@ export class OssRestClient implements ObjectStoreClient {
       throw new OssRestError(response.status, syncErrorMessage("oss.requestDetail", { status: response.status, code: read("Code", "UnknownCode"), message: read("Message", "No message returned by OSS") }));
     }
     if (response.status === 401 || response.status === 403) throw new OssRestError(response.status, syncErrorMessage("oss.forbidden", { status: response.status }));
-    if (response.status >= 500) throw new OssRestError(response.status, syncErrorMessage("oss.serverUnavailable", { status: response.status }));
+    if (response.status === 408 || response.status === 425 || response.status === 429) throw new OssRestError(response.status, syncErrorMessage("oss.serverUnavailable", { status: response.status }), retryAfterMs);
+    if (response.status >= 500) throw new OssRestError(response.status, syncErrorMessage("oss.serverUnavailable", { status: response.status }), retryAfterMs);
     throw new OssRestError(response.status, syncErrorMessage("oss.requestFailed", { status: response.status }));
   }
   async get(key: string): Promise<Uint8Array | null> { try { return (await this.request("GET", key)).body; } catch (error) { if (error instanceof OssRestError && error.status === 404) return null; throw error; } }
   /** 读取正文和 ETag；对象不存在返回 null，用于主 head 条件提交。 */
-  async getWithMeta(key: string): Promise<{ body: Uint8Array; etag: string } | null> {
-    try { const response = await this.request("GET", key); const value = Object.entries(response.headers).find(([name]) => name.toLowerCase() === "etag")?.[1]; if (!value) throw new Error(syncErrorMessage("oss.noEtag")); return { body: response.body, etag: value }; }
+  async getWithMeta(key: string): Promise<{ body: Uint8Array; etag: string; versionId?: string } | null> {
+    try {
+      const response = await this.request("GET", key);
+      const value = Object.entries(response.headers).find(([name]) => name.toLowerCase() === "etag")?.[1];
+      if (!value) throw new Error(syncErrorMessage("oss.noEtag"));
+      const versionId = Object.entries(response.headers).find(([name]) => name.toLowerCase() === "x-oss-version-id")?.[1];
+      return { body: response.body, etag: value, ...(versionId ? { versionId } : {}) };
+    }
     catch (error) { if (error instanceof OssRestError && error.status === 404) return null; throw error; }
   }
   /** 条件 PUT：只有 ETag 匹配 / 目标不存在才允许写入，412 由上层转成“重新预检”。 */
-  async put(key: string, data: Uint8Array, condition?: { ifMatch?: string; ifNoneMatch?: string }): Promise<void> {
+  async put(key: string, data: Uint8Array, condition?: { ifMatch?: string; ifNoneMatch?: string }): Promise<ObjectStorePutResult> {
     const extra: Record<string,string> = {};
-    if (condition?.ifMatch) extra["If-Match"] = condition.ifMatch;
+    const fallback = Boolean(condition?.ifMatch && this.ifMatchUnsupported);
+    if (condition?.ifMatch && !fallback) extra["If-Match"] = condition.ifMatch;
     // OSS PutObject does not implement standard If-None-Match (HTTP 400 NotImplemented).
     // Use OSS-native x-oss-forbid-overwrite for an atomic create-if-absent head.
     if (condition?.ifNoneMatch === "*") extra["x-oss-forbid-overwrite"] = "true";
-    try { await this.request("PUT", key, data, "", extra); }
-    catch (error) {
-      // Some OSS accounts/regions return NotImplemented for conditional overwrite.
-      // Keep working with an unconditional final write; callers still verify generation/previousDigest before upload.
-      if (condition?.ifMatch && error instanceof OssRestError && error.status === 400 && error.message.includes("NotImplemented")) { await this.request("PUT", key, data); return; }
+    const meta = (response: OssRestResponse): ObjectStorePutResult => {
+      const etag = Object.entries(response.headers).find(([name]) => name.toLowerCase() === "etag")?.[1];
+      const versionId = Object.entries(response.headers).find(([name]) => name.toLowerCase() === "x-oss-version-id")?.[1];
+      return { ...(etag ? { etag } : {}), ...(versionId ? { versionId } : {}) };
+    };
+    const writeUnconditionally = async (): Promise<ObjectStorePutResult> => ({ ...meta(await this.request("PUT", key, data)), conditionalFallback: true });
+    try {
+      if (fallback) return await writeUnconditionally();
+      const response = condition?.ifMatch || condition?.ifNoneMatch ? await this.requestOnce("PUT", key, data, "", extra) : await this.request("PUT", key, data, "", extra);
+      return meta(response);
+    } catch (error) {
+      if (condition?.ifMatch && error instanceof OssRestError && error.status === 400 && error.message.includes("NotImplemented")) {
+        // Alibaba OSS PutObject does not implement standard If-Match in any
+        // region. It can only create-if-absent via x-oss-forbid-overwrite.
+        // Remember this capability and let the encrypted repository perform a
+        // fresh head check plus read-back verification around the fallback.
+        this.ifMatchUnsupported = true;
+        return await writeUnconditionally();
+      }
       throw error;
     }
   }
@@ -116,6 +146,25 @@ export class OssRestClient implements ObjectStoreClient {
       token = this.decodeXml(next); if (!token) break;
     }
     return keys;
+  }
+  /** List immediate object prefixes with ListObjectsV2 delimiter; read-only discovery avoids scanning every ciphertext. */
+  async listCommonPrefixes(prefix = ""): Promise<string[]> {
+    const prefixes: string[] = [];
+    let token = "";
+    const base = this.prefix ? this.prefix + "/" : "";
+    for (let page = 0; page < 10000; page += 1) {
+      const query = `?list-type=2&max-keys=1000&delimiter=%2F&prefix=${encodeURIComponent(base + prefix)}${token ? `&continuation-token=${encodeURIComponent(token)}` : ""}`;
+      const response = await this.request("GET", "", undefined, query, {}, true);
+      const xml = new TextDecoder().decode(response.body);
+      for (const match of xml.matchAll(/<(?:[\w-]+:)?CommonPrefixes>[\s\S]*?<(?:[\w-]+:)?Prefix>([\s\S]*?)<\/(?:[\w-]+:)?Prefix>[\s\S]*?<\/(?:[\w-]+:)?CommonPrefixes>/g)) {
+        const decoded = this.decodeXml(match[1]!);
+        if (decoded.startsWith(base)) prefixes.push(decoded.slice(base.length));
+      }
+      const next = xml.match(/<(?:[\w-]+:)?NextContinuationToken>([\s\S]*?)<\/(?:[\w-]+:)?NextContinuationToken>/)?.[1];
+      if (!next) break;
+      token = this.decodeXml(next); if (!token) break;
+    }
+    return prefixes;
   }
   /** 联通检测：最小列举请求，只验证 Endpoint、签名与列举权限，不写入任何对象。 */
   async checkAccess(): Promise<void> { const query = `?list-type=2&max-keys=1&prefix=${encodeURIComponent(this.prefix ? this.prefix + "/" : "")}`; await this.request("GET", "", undefined, query, {}, true); }

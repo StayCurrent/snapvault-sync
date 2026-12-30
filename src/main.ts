@@ -51,7 +51,7 @@ export default class SnapVaultSyncBootstrap extends Plugin {
     setSyncLanguage(resolveSyncLanguage("auto"));
     try {
       const recovered = await MobileSyncTransaction.recoverPending(new ObsidianMobileVaultBackend(this.app.vault));
-      if (recovered > 0) new Notice(msg("runtime.auto95", { p0: recovered }), 8000);
+      if (recovered > 0) new Notice(msg("startup.transactionsHandled", { count: recovered }), 8000);
     } catch (error) {
       new Notice(msg("runtime.auto96", { p0: error instanceof Error ? error.message : String(error) }), 0);
     }

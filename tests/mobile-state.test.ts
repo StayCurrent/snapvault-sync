@@ -29,4 +29,14 @@ describe("移动端非敏感状态存储", () => {
     expect(store.load(defaults)).toEqual(legacy);
     expect(store.load(defaults).oss).not.toHaveProperty("provider");
   });
+  it("keeps the opt-in chunk format and the separately displayed generation/object version, but rejects invalid values", () => {
+    const s = memoryStorage(); const store = new MobileStateStore(s, "vault-a");
+    store.save({ ...defaults, largeFileChunking: true, lastGeneration: 9, lastObjectVersionId: "oss-version-9" });
+    expect(store.load(defaults)).toMatchObject({ largeFileChunking: true, lastGeneration: 9, lastObjectVersionId: "oss-version-9" });
+    store.save({ ...defaults, largeFileChunking: false, lastGeneration: -1, lastObjectVersionId: "" });
+    const loaded = store.load(defaults);
+    expect(loaded.largeFileChunking).toBe(false);
+    expect(loaded.lastGeneration).toBeUndefined();
+    expect(loaded.lastObjectVersionId).toBeUndefined();
+  });
 });

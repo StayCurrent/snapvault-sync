@@ -6,4 +6,6 @@ export interface SyncProgress {
   total: number;
   bytes: number;
   totalBytes: number;
+  /** Smoothed transfer rate for uploading/downloading, in bytes per second. */
+  bytesPerSecond?: number;
 }
