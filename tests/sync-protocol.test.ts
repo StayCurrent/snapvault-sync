@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSyncManifest, openSyncRecord, sealSyncRecord, verifySyncManifest, type EncryptedJsonRecord } from "../src/core/sync-protocol";
+import { createSyncManifest, openSyncRecord, sealSyncRecord, syncContentEqual, verifySyncManifest, type EncryptedJsonRecord } from "../src/core/sync-protocol";
 
 const vaultId = "0123456789abcdef0123456789abcdef";
 const hash = (char: string) => char.repeat(64);
@@ -40,5 +40,15 @@ describe("encrypted sync protocol records and manifests", () => {
     const tamperedCiphertext = (record.object.ciphertext.startsWith("A") ? "B" : "A") + record.object.ciphertext.slice(1);
     expect(() => openSyncRecord(key, vaultId, "manifest", { ...record, object: { ...record.object, ciphertext: tamperedCiphertext } })).toThrow();
     expect(record).toHaveProperty("keyId");
+  });
+  it("compares publishable content without treating generation or writer metadata as changes", () => {
+    const entries = [{ path: "b.md", hash: hash("b"), size: 2 }, { path: "a.md", hash: hash("a"), size: 1 }];
+    const tombstones = { "gone.md": { deletedAt: "2026-12-25T09:00:00.000Z", deviceId: "device-abc123", hash: hash("c") } };
+    const first = createSyncManifest({ vaultId, generation: 1, deviceId: "device-abc123", createdAt: "2026-12-25T10:00:00.000Z", entries, tombstones });
+    const same = createSyncManifest({ vaultId, generation: 2, deviceId: "device-other1", createdAt: "2026-12-25T11:00:00.000Z", previousDigest: first.digest, entries: [...entries].reverse(), tombstones });
+    expect(syncContentEqual(first, same)).toBe(true);
+    const changedEntry = createSyncManifest({ vaultId, generation: 3, deviceId: "device-abc123", createdAt: "2026-12-25T12:00:00.000Z", entries: [{ ...entries[0]!, hash: hash("d") }, entries[1]!], tombstones });
+    const changedTombstone = createSyncManifest({ vaultId, generation: 3, deviceId: "device-abc123", createdAt: "2026-12-25T12:00:00.000Z", entries, tombstones: { ...tombstones, "gone.md": { ...tombstones["gone.md"]!, deletedAt: "2026-12-25T10:30:00.000Z" } } });
+    expect(syncContentEqual(first, changedEntry)).toBe(false); expect(syncContentEqual(first, changedTombstone)).toBe(false);
   });
 });

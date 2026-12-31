@@ -4,7 +4,7 @@ import { planSync } from "./sync-plan";
 import type { MobileVaultBackend, MobileVaultFile } from "../platform/mobile-vault";
 import { scanMobileVaultWithFilter } from "../platform/mobile-vault";
 import { recommendedConcurrency, TransferScheduler } from "./transfer-scheduler";
-import { createSyncManifest, type SyncManifest, type SyncTombstone } from "./sync-protocol";
+import { createSyncManifest, syncContentEqual, type SyncManifest, type SyncTombstone } from "./sync-protocol";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { toHex } from "./sync-code";
 import { MobileSyncTransaction } from "./mobile-sync-transaction";
@@ -14,6 +14,7 @@ import { activeBaselineEntries, compileSyncFilter, defaultSyncFilterSettings, ne
 import { withProgressRate } from "./sync-rate";
 import { tryAutoMergeText, updateMergeBases } from "./auto-merge";
 import type { MergeBaseStore } from "./merge-base";
+import type { VaultScanCache } from "./vault-scan-cache";
 
 export interface MobileOssSyncInput {
   backend: MobileVaultBackend;
@@ -34,6 +35,8 @@ export interface MobileOssSyncInput {
   now?: Date;
   platform?: "desktop" | "mobile";
   onProgress?: (progress: SyncProgress) => void;
+  /** Shared preview/execution hash cache; metadata unchanged files are not read again. */
+  scanCache?: VaultScanCache;
 }
 export interface MobileOssSyncResult { manifest: SyncManifest; uploaded: number; downloaded: number; deletedLocal: number; deletedRemote: number; conflictCopies: string[]; baselineEntries: Record<string, { hash: string; size: number; dormant?: boolean }>; headVersionId?: string; }
 
@@ -62,14 +65,17 @@ export async function executeMobileOssSync(input: MobileOssSyncInput): Promise<M
   const report = withProgressRate(input.onProgress);
   const includeConfig = input.includeConfig === true;
   const filter = compileSyncFilter(input.filter ?? defaultSyncFilterSettings(), includeConfig);
-  const scanned = await scanMobileVaultWithFilter(input.backend, input.signal, includeConfig, filter.settings);
+  const [scanned, headMeta] = await Promise.all([
+    scanMobileVaultWithFilter(input.backend, input.signal, includeConfig, filter.settings, input.scanCache),
+    input.repo.readMainHeadWithMeta(input.key),
+    // 手机在每次手动同步开始时清理超过 7 天的共享恢复区项目。
+    input.repo.purgeRecovery(input.key, now),
+  ]);
+  const head = headMeta?.manifest ?? null;
   const local = scanned.files;
   const localSizes = new Map(scanned.candidates.map((candidate) => [candidate.path, candidate.size]));
-  const head = await input.repo.readMainHead(input.key);
   const allRemote = head?.entries ?? [];
   const remote = allRemote.filter((entry) => filter.evaluate(entry.path, entry.size).included);
-  // 手机在每次手动同步开始时清理超过 7 天的共享恢复区项目。
-  await input.repo.purgeRecovery(input.key, now);
   const localEntries: SyncEntry[] = local.map(({ objectDigest, ...entry }) => entry);
   const baseline: SyncBaseline = { entries: activeBaselineEntries(input.baseline.entries, filter, localSizes, new Map(remote.map((entry) => [entry.path, entry.size]))) };
   const plan = planSync(input.strategy, localEntries, remote, baseline);
@@ -80,12 +86,12 @@ export async function executeMobileOssSync(input: MobileOssSyncInput): Promise<M
   const tombstones: Record<string, SyncTombstone> = { ...(head?.tombstones ?? {}) };
   const transaction = new MobileSyncTransaction(input.backend, input.signal, includeConfig);
   const conflictCopies: string[] = []; const uploaded = new Set<string>(); const downloaded = new Set<string>(); let deletedLocal = 0; let deletedRemote = 0;
-  let headVersionId: string | undefined;
+  let headVersionId: string | undefined = headMeta?.objectVersionId;
   const recover = async (path: string, data: Uint8Array, reason: string): Promise<void> => { await input.repo.putRecovery(input.key, { originalPath: path, reason, deviceId: input.deviceId, data, now }); };
   const uploadTask = async (localEntry: MobileVaultFile, signal: AbortSignal | undefined, onProgress: (deltaBytes: number) => void): Promise<[string, SyncEntry]> => {
     signal?.throwIfAborted(); const data = await input.backend.readBinary(localEntry.path);
     if (toHex(sha256(data)) !== localEntry.hash) throw userError("file.mobileChanged", { path: localEntry.path });
-    const blob = await input.repo.putBlob(input.key, data, { signal, onProgress }); return [localEntry.path, { path: localEntry.path, hash: blob.hash, size: data.byteLength, objectDigest: blob.objectDigest }];
+    const blob = await input.repo.putBlob(input.key, data, { signal, onProgress, fileHash: localEntry.hash }); return [localEntry.path, { path: localEntry.path, hash: blob.hash, size: data.byteLength, objectDigest: blob.objectDigest }];
   };
   const uploadPaths = new Set(plan.actions.filter((a) => localMap.has(a.path) && (a.kind === "upload" || a.kind === "conflict")).map((a) => a.path));
   const uploads = new Map<string, SyncEntry>();
@@ -102,10 +108,37 @@ export async function executeMobileOssSync(input: MobileOssSyncInput): Promise<M
     });
     for (const [p, entry] of (await scheduler.run(tasks, input.signal)).results) uploads.set(p, entry);
   }
+  // 删除前必须先把恢复副本写到共享恢复区；多个独立删除共用有界调度，不能逐文件串行等待。
+  const deleteActions = plan.actions.filter((action) =>
+    (action.kind === "delete-local" && localMap.has(action.path)) || (action.kind === "delete-remote" && remoteMap.has(action.path))
+  );
+  if (deleteActions.length) {
+    const totalBytes = deleteActions.reduce((sum, action) => sum + (localMap.get(action.path)?.size ?? remoteMap.get(action.path)?.size ?? 0), 0);
+    let completed = 0; let recoveredBytes = 0;
+    report?.({ phase: "recovering", completed: 0, total: deleteActions.length, bytes: 0, totalBytes });
+    const largest = Math.max(...deleteActions.map((action) => localMap.get(action.path)?.size ?? remoteMap.get(action.path)?.size ?? 0));
+    // 大批次里只要含大文件，就按文件串行；小文件仍然并发。单个大文件的恢复副本由仓库内部按块并行。
+    const scheduler = new TransferScheduler({ platform: input.platform ?? "mobile", ...(largest > input.repo.largeFileThresholdBytes ? { maximum: 1, initial: 1 } : {}) });
+    await scheduler.run(deleteActions.map((action) => async (signal: AbortSignal): Promise<void> => {
+      signal.throwIfAborted();
+      const localEntry = localMap.get(action.path); const remoteEntry = remoteMap.get(action.path);
+      let data: Uint8Array;
+      if (action.kind === "delete-local" && localEntry) {
+        data = await input.backend.readBinary(action.path); signal.throwIfAborted();
+      } else if (action.kind === "delete-remote" && remoteEntry) {
+        data = await input.repo.getBlob(input.key, remoteEntry.objectDigest!, remoteEntry.hash, { signal }); signal.throwIfAborted();
+      } else {
+        throw userError("plan.mobileUnsafeChange", { kind: action.kind, path: action.path });
+      }
+      await input.repo.putRecovery(input.key, { originalPath: action.path, reason: "deleted", deviceId: input.deviceId, data, now });
+      recoveredBytes += data.byteLength; completed += 1;
+      report?.({ phase: "recovering", completed, total: deleteActions.length, bytes: recoveredBytes, totalBytes });
+    }), input.signal);
+  }
   // 远端密文按动作按需读取；缓存只用于当前动作，避免把整个库的明文预取到内存。
   const downloads = new Map<string, Uint8Array>();
   const downloadPaths = new Set(plan.actions.filter((a) => remoteMap.has(a.path) && (
-    a.kind === "upload" || a.kind === "download" || a.kind === "delete-remote" || (a.kind === "conflict" && a.reason !== "delete-vs-modify-local")
+    a.kind === "upload" || a.kind === "download" || (a.kind === "conflict" && a.reason !== "delete-vs-modify-local")
   )).map((a) => a.path));
   const downloadTotalBytes = [...downloadPaths].reduce((sum, filePath) => sum + (remoteMap.get(filePath)?.size ?? 0), 0);
   let downloadCompleted = 0; let downloadBytes = 0;
@@ -154,8 +187,8 @@ export async function executeMobileOssSync(input: MobileOssSyncInput): Promise<M
       input.signal?.throwIfAborted(); const localEntry = localMap.get(action.path); const remoteEntry = remoteMap.get(action.path);
       if (action.kind === "upload" && localEntry) { if (remoteEntry) await recover(action.path, await download(remoteEntry), "overwritten"); desiredRemote.set(action.path, uploads.get(action.path)!); uploaded.add(action.path); delete tombstones[action.path]; continue; }
       if (action.kind === "download" && remoteEntry) { const data = await download(remoteEntry); if (localEntry) await recover(action.path, await input.backend.readBinary(action.path), "overwritten"); await transaction.stageWriteFile(action.path, data); downloads.delete(action.path); desiredRemote.set(action.path, remoteEntry); downloaded.add(action.path); delete tombstones[action.path]; continue; }
-      if (action.kind === "delete-local" && localEntry) { const data = await input.backend.readBinary(action.path); await recover(action.path, data, "deleted"); transaction.stageDelete(action.path); desiredRemote.delete(action.path); tombstones[action.path] = { deletedAt: now.toISOString(), deviceId: input.deviceId, hash: localEntry.hash }; deletedLocal += 1; continue; }
-      if (action.kind === "delete-remote" && remoteEntry) { await recover(action.path, await download(remoteEntry), "deleted"); desiredRemote.delete(action.path); tombstones[action.path] = { deletedAt: now.toISOString(), deviceId: input.deviceId, hash: remoteEntry.hash }; deletedRemote += 1; continue; }
+      if (action.kind === "delete-local" && localEntry) { transaction.stageDelete(action.path); desiredRemote.delete(action.path); if (!tombstones[action.path]) tombstones[action.path] = { deletedAt: now.toISOString(), deviceId: input.deviceId, hash: localEntry.hash }; deletedLocal += 1; continue; }
+      if (action.kind === "delete-remote" && remoteEntry) { desiredRemote.delete(action.path); tombstones[action.path] = { deletedAt: now.toISOString(), deviceId: input.deviceId, hash: remoteEntry.hash }; deletedRemote += 1; continue; }
       if (action.kind === "conflict" && localEntry && remoteEntry) {
         if (action.reason === "delete-vs-modify-local") { desiredRemote.set(action.path, uploads.get(action.path)!); uploaded.add(action.path); delete tombstones[action.path]; continue; }
         const remoteData = await download(remoteEntry);
@@ -184,21 +217,24 @@ export async function executeMobileOssSync(input: MobileOssSyncInput): Promise<M
     downloads.clear();
   }
   const entries = [...desiredRemote.values()].sort((a, b) => a.path.localeCompare(b.path));
-  const manifest = createSyncManifest({ vaultId: input.repo.vaultId, generation: (head?.generation ?? 0) + 1, deviceId: input.deviceId, createdAt: now.toISOString(), previousDigest: head?.digest, entries, tombstones });
-  // 本地应用完成后通过条件写发布主 head；进入提交意图后不再假装取消，结果不明时保留本地改动并核对主状态。
+  const needsPublish = !head || !syncContentEqual(head, { entries, tombstones });
+  const manifest: SyncManifest = needsPublish ? createSyncManifest({ vaultId: input.repo.vaultId, generation: (head?.generation ?? 0) + 1, deviceId: input.deviceId, createdAt: now.toISOString(), previousDigest: head?.digest, entries, tombstones }) : head!;
+  // 本地应用完成后仅在条目或墓碑实际变化时条件写发布主 head；无改动同步不推进代次。
   await transaction.commit(async () => {
+    if (!needsPublish) return;
     const published = await input.repo.publishMainHead(input.key, manifest);
     headVersionId = published.objectVersionId;
   }, {
     markCommitIntent: true,
     beforeCommitIntent: async () => {
-      report?.({ phase: "publishing", completed: 0, total: 1, bytes: 0, totalBytes: 0 });
+      if (needsPublish) report?.({ phase: "publishing", completed: 0, total: 1, bytes: 0, totalBytes: 0 });
       input.signal?.throwIfAborted();
       await input.assertCommitAllowed?.();
       input.signal?.throwIfAborted();
     },
     onEnterCommitIntent: () => { input.repo.client.setAbortSignal(undefined); },
     verifyCommit: async () => {
+      if (!needsPublish) return "committed";
       try {
         const current = await input.repo.readMainHead(input.key);
         if (current?.digest === manifest.digest) return "committed";
@@ -207,6 +243,10 @@ export async function executeMobileOssSync(input: MobileOssSyncInput): Promise<M
       } catch { return "unknown"; }
     },
   });
+  for (const action of plan.actions) {
+    if (action.kind === "download" || action.kind === "delete-local" || action.kind === "conflict") input.scanCache?.invalidate(action.path);
+  }
+  for (const copy of conflictCopies) input.scanCache?.invalidate(copy);
   if (input.mergeBaseStore) {
     try {
       await updateMergeBases(input.mergeBaseStore, manifest.entries, async (relativePath) => {

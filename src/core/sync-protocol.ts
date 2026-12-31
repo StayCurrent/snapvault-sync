@@ -65,6 +65,21 @@ function canonicalEntries(entries: SyncEntry[]): SyncEntry[] {
   return normalized.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
+function canonicalTombstones(tombstones: Record<string, SyncTombstone>): Array<[string, SyncTombstone]> {
+  return Object.entries(tombstones)
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([path, item]) => [path, { deletedAt: item.deletedAt, deviceId: item.deviceId, ...(item.hash !== undefined ? { hash: item.hash } : {}) }]);
+}
+
+/** Compare the data a sync would publish. Generation, writer and timestamp metadata do not count as content changes. */
+export function syncContentEqual(
+  left: Pick<SyncManifest, "entries" | "tombstones">,
+  right: Pick<SyncManifest, "entries" | "tombstones">,
+): boolean {
+  return JSON.stringify([canonicalEntries(left.entries), canonicalTombstones(left.tombstones)]) ===
+    JSON.stringify([canonicalEntries(right.entries), canonicalTombstones(right.tombstones)]);
+}
+
 function manifestDigest(manifest: Omit<SyncManifest, "digest">): string {
   const canonical = JSON.stringify([
     manifest.format, manifest.vaultId, manifest.context, manifest.generation, manifest.deviceId,

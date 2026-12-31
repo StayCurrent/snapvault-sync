@@ -3,6 +3,7 @@ import { SyncRateMeter, withProgressRate } from "../src/core/sync-rate";
 import type { SyncProgress } from "../src/core/sync-progress";
 import { setSyncLanguage } from "../src/i18n";
 import { formatSyncProgress, formatTransferRate } from "../src/ui/sync-progress-format";
+import { liveProgressPercent } from "../src/ui/sync-live-progress";
 
 describe("sync speed estimation", () => {
   it("reports a smoothed upload rate without counting initial setup as progress", () => {
@@ -40,5 +41,11 @@ describe("sync speed estimation", () => {
     const progress: SyncProgress = { phase: "downloading", completed: 1, total: 2, bytes: 1024, totalBytes: 4096 };
     expect(formatSyncProgress(progress)).toBe("Downloading 1/2 · 1.0 KB / 4.0 KB");
     expect(formatSyncProgress({ ...progress, bytesPerSecond: 2048 })).toBe("Downloading 1/2 · 1.0 KB / 4.0 KB · 2.0 KB/s");
+  });
+  it("formats deletion recovery backup progress and includes it in the active percentage", () => {
+    setSyncLanguage("en");
+    const progress: SyncProgress = { phase: "recovering", completed: 1, total: 2, bytes: 1024, totalBytes: 4096 };
+    expect(formatSyncProgress(progress)).toBe("Saving recovery copies for deletions 1/2 · 1.0 KB / 4.0 KB");
+    expect(liveProgressPercent(progress)).toBe(25);
   });
 });

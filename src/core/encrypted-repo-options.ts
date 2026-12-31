@@ -1,5 +1,5 @@
 import type { UploadCheckpointStore } from "./upload-checkpoint";
-import { DEFAULT_BLOB_CHUNK_SIZE, DEFAULT_BLOB_CHUNK_THRESHOLD, DEFAULT_CHUNK_DOWNLOAD_CONCURRENCY } from "./chunked-blob";
+import { DEFAULT_BLOB_CHUNK_SIZE, DEFAULT_BLOB_CHUNK_THRESHOLD, DEFAULT_CHUNK_DOWNLOAD_CONCURRENCY, DEFAULT_CHUNK_UPLOAD_CONCURRENCY } from "./chunked-blob";
 import type { BlobDownloadPartStore } from "./download-parts";
 
 export interface EncryptedRepositoryOptions {
@@ -9,6 +9,8 @@ export interface EncryptedRepositoryOptions {
   chunkThreshold?: number;
   /** Parallel chunk reads per file (1–8); defaults to 4. */
   chunkDownloadConcurrency?: number;
+  /** Parallel independent chunk uploads per file (1–8); defaults to 4. */
+  chunkUploadConcurrency?: number;
   checkpoints?: UploadCheckpointStore;
   downloadParts?: BlobDownloadPartStore;
   /** Injectable clock for deterministic session/checkpoint tests. */
@@ -20,6 +22,7 @@ export interface ResolvedEncryptedRepositoryOptions {
   chunkSize: number;
   chunkThreshold: number;
   chunkDownloadConcurrency: number;
+  chunkUploadConcurrency: number;
   checkpoints?: UploadCheckpointStore;
   downloadParts?: BlobDownloadPartStore;
   now: () => Date;
@@ -30,5 +33,7 @@ export function resolveRepositoryOptions(options: EncryptedRepositoryOptions = {
   const chunkThreshold = Number.isSafeInteger(options.chunkThreshold) && options.chunkThreshold! >= 0 ? options.chunkThreshold! : DEFAULT_BLOB_CHUNK_THRESHOLD;
   const chunkDownloadConcurrency = Number.isSafeInteger(options.chunkDownloadConcurrency) && options.chunkDownloadConcurrency! > 0
     ? Math.min(8, options.chunkDownloadConcurrency!) : DEFAULT_CHUNK_DOWNLOAD_CONCURRENCY;
-  return { largeFileChunking: options.largeFileChunking === true, chunkSize, chunkThreshold, chunkDownloadConcurrency, ...(options.checkpoints ? { checkpoints: options.checkpoints } : {}), ...(options.downloadParts ? { downloadParts: options.downloadParts } : {}), now: options.now ?? (() => new Date()) };
+  const chunkUploadConcurrency = Number.isSafeInteger(options.chunkUploadConcurrency) && options.chunkUploadConcurrency! > 0
+    ? Math.min(8, options.chunkUploadConcurrency!) : DEFAULT_CHUNK_UPLOAD_CONCURRENCY;
+  return { largeFileChunking: options.largeFileChunking === true, chunkSize, chunkThreshold, chunkDownloadConcurrency, chunkUploadConcurrency, ...(options.checkpoints ? { checkpoints: options.checkpoints } : {}), ...(options.downloadParts ? { downloadParts: options.downloadParts } : {}), now: options.now ?? (() => new Date()) };
 }

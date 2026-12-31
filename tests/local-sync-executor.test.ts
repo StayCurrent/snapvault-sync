@@ -54,7 +54,7 @@ describe("本地/NAS 加密同步执行闭环", () => {
     const objects = await repo.listObjectDigests();
     expect(objects.length).toBe(2); // 两个文件密文对象；主 head 存在 head.json
     const second = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2" });
-    expect(second.manifest.generation).toBe(2);
+    expect(second.manifest.generation).toBe(1);
     expect(await read(vaultB, "Notes/计划.md")).toBe("来自设备 A 的笔记");
     expect(await fs.readFile(path.join(vaultB, "assets", "图.png"))).toEqual(Buffer.from([1, 2, 3, 250]));
     await expect(fs.stat(path.join(vaultB, ".obsidian"))).rejects.toThrow();
@@ -68,7 +68,7 @@ describe("本地/NAS 加密同步执行闭环", () => {
     expect(await read(vaultB, "a.md")).toBe("a-old");
     await write(vaultB, "a.md", "a-from-B"); await write(vaultB, "b.md", "b-from-B"); await fs.rm(path.join(vaultB, "c.md"));
     const g3 = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", baseline: baselineOf(g2.manifest.entries) });
-    expect(g3.manifest.generation).toBe(3);
+    expect(g3.manifest.generation).toBe(2);
     const sentToTrash: string[] = [];
     const g4 = await executeLocalSync({ ...base(), baseline: baselineOf(g1.manifest.entries), recycleOriginal: async (relativePath) => { sentToTrash.push(relativePath); } });
     expect(await read(vaultA, "a.md")).toBe("a-from-B");
@@ -86,7 +86,7 @@ describe("本地/NAS 加密同步执行闭环", () => {
     await write(vaultA, "shared.md", "base");
     const g1 = await executeLocalSync(base());
     const g2 = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", baseline: { entries: {} } });
-    expect(g2.manifest.generation).toBe(2);
+    expect(g2.manifest.generation).toBe(1);
     await write(vaultA, "shared.md", "A 本地修改");
     await write(vaultB, "shared.md", "B 远端修改");
     const g3 = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", baseline: baselineOf(g2.manifest.entries) });
@@ -107,14 +107,16 @@ describe("本地/NAS 加密同步执行闭环", () => {
     await write(vaultB, "b.md", "new-file");
     await fs.rm(path.join(vaultB, "gone.md"));
     const g3 = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", baseline: baselineOf(g2.manifest.entries) });
+    await write(vaultA, "local-new.md", "A local upload");
     const beforeHead = await repo.readMainHead(key);
     const originalPublish = repo.publishMainHead.bind(repo);
     repo.publishMainHead = async () => { throw new Error("模拟 NAS 断线/发布失败"); };
     await expect(executeLocalSync({ ...base(), baseline: baselineOf(g1.manifest.entries) })).rejects.toThrow("模拟 NAS 断线");
     repo.publishMainHead = originalPublish;
-    expect(g3.manifest.generation).toBe(3);
+    expect(g3.manifest.generation).toBe(2);
     expect(await read(vaultA, "a.md")).toBe("old-local");
     expect(await read(vaultA, "gone.md")).toBe("keep-me");
+    expect(await read(vaultA, "local-new.md")).toBe("A local upload");
     await expect(fs.stat(path.join(vaultA, "b.md"))).rejects.toThrow();
     expect(await repo.readMainHead(key)).toEqual(beforeHead);
     expect(await fs.readdir(path.join(vaultA, ".snapvault-sync-local"))).toEqual([]);
@@ -147,7 +149,7 @@ describe("本地/NAS 加密同步执行闭环", () => {
     await expect(fs.stat(path.join(vaultB, ".obsidian", "plugins"))).rejects.toThrow(); await expect(fs.stat(path.join(vaultB, ".obsidian", "workspace.json"))).rejects.toThrow();
     await write(vaultB, ".obsidian/snippets/pretty.css", "body { color: orange; }");
     const changed = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", includeConfig: true, baseline: baselineOf(guest.manifest.entries) });
-    expect(changed.manifest.generation).toBe(4);
+    expect(changed.manifest.generation).toBe(3);
     // Device A turns the option off: its stale config must neither upload nor delete remote config,
     // and the dormant encrypted entries/objects remain in the new manifest for a later opt-in.
     const paused = await executeLocalSync({ ...base(), includeConfig: false, baseline: baselineOf(on.manifest.entries) });
@@ -223,7 +225,7 @@ describe("本地/NAS 加密同步执行闭环", () => {
     const g3 = await executeLocalSync({ ...base(), baseline: baselineOf(g1.manifest.entries), mergeBaseStore: basesA });
     await write(vaultB, "shared.md", "line one\nline two\nLINE THREE from B\n");
     const g4 = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", baseline: baselineOf(g2.manifest.entries), mergeBaseStore: basesB });
-    expect(g3.manifest.generation).toBe(3); expect(g4.manifest.generation).toBe(4);
+    expect(g3.manifest.generation).toBe(2); expect(g4.manifest.generation).toBe(3);
     expect(g4.conflictCopies).toEqual([]);
     expect(g4.plan.counts.conflict).toBe(0);
     expect(await read(vaultB, "shared.md")).toBe("LINE ONE from A\nline two\nLINE THREE from B\n");
@@ -232,5 +234,53 @@ describe("本地/NAS 加密同步执行闭环", () => {
     expect(remote.conflictCopies).toEqual([]);
     const recovery = await new EncryptedRecoveryStore(repoRoot, repo.namespaceDir, vaultId).list(key);
     expect(recovery.filter((item) => item.originalPath === "shared.md" && item.reason === "overwritten").length).toBeGreaterThanOrEqual(2);
+  });
+  it("backs up multiple deleted files concurrently before publishing their tombstones", async () => {
+    for (let index = 0; index < 8; index += 1) await write(vaultA, `deleted/file-${index}.md`, `content-${index}`);
+    const g1 = await executeLocalSync(base());
+    const g2 = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2" });
+    expect(g2.manifest.generation).toBe(1);
+    for (let index = 0; index < 8; index += 1) await fs.rm(path.join(vaultB, "deleted", `file-${index}.md`));
+    let active = 0; let peak = 0; let recoveryCalls = 0; const originalPut = repo.putRecovery.bind(repo);
+    repo.putRecovery = async (masterKey, input) => {
+      active += 1; recoveryCalls += 1; peak = Math.max(peak, active);
+      try { await new Promise((resolve) => setTimeout(resolve, 20)); return await originalPut(masterKey, input); } finally { active -= 1; }
+    };
+    let recoveryAtPublish = 0; const originalPublish = repo.publishMainHead.bind(repo);
+    repo.publishMainHead = async (masterKey, manifest) => {
+      recoveryAtPublish = (await new EncryptedRecoveryStore(repoRoot, repo.namespaceDir, vaultId).list(key)).length;
+      return originalPublish(masterKey, manifest);
+    };
+    const progress: Array<{ phase: string; completed: number; total: number; bytes: number; totalBytes: number }> = [];
+    const result = await executeLocalSync({ ...base(), vaultRoot: vaultB, deviceId: "device-phone-b2", baseline: baselineOf(g2.manifest.entries), onProgress: (value) => progress.push(value) });
+    expect(g1.manifest.entries).toHaveLength(8);
+    expect(result.plan.counts["delete-remote"]).toBe(8);
+    expect(recoveryCalls).toBe(8); expect(peak).toBeGreaterThan(1); expect(peak).toBeLessThanOrEqual(4);
+    expect(recoveryAtPublish).toBe(8); expect(Object.keys(result.manifest.tombstones)).toHaveLength(8);
+    expect(await fs.readdir(path.join(vaultB, "deleted"))).toEqual([]);
+    const recovery = await new EncryptedRecoveryStore(repoRoot, repo.namespaceDir, vaultId).list(key);
+    expect(recovery.filter((item) => item.reason === "deleted")).toHaveLength(8);
+    expect(progress.some((value) => value.phase === "recovering" && value.total === 8 && value.totalBytes > 0)).toBe(true);
+  });
+  it("does not publish a head or advance the generation when preview and sync have no manifest changes", async () => {
+    await write(vaultA, "stable.md", "unchanged");
+    const first = await executeLocalSync(base());
+    const before = await repo.readMainHead(key);
+    let publishes = 0; const originalPublish = repo.publishMainHead.bind(repo);
+    repo.publishMainHead = async (masterKey, manifest) => { publishes += 1; return originalPublish(masterKey, manifest); };
+    let authorizationChecks = 0;
+    const second = await executeLocalSync({ ...base(), baseline: baselineOf(first.manifest.entries), assertCommitAllowed: async () => { authorizationChecks += 1; } });
+    expect(second.plan.actions).toEqual([]); expect(publishes).toBe(0); expect(authorizationChecks).toBe(1);
+    expect(second.manifest.generation).toBe(first.manifest.generation); expect(second.manifest.digest).toBe(first.manifest.digest);
+    expect(await repo.readMainHead(key)).toEqual(before); expect(await read(vaultA, "stable.md")).toBe("unchanged");
+  });
+  it("initializes an empty library once, then keeps the same head on repeated empty syncs", async () => {
+    const first = await executeLocalSync(base());
+    expect(first.manifest.generation).toBe(1); expect(first.manifest.entries).toEqual([]);
+    const before = await repo.readMainHead(key); let publishes = 0; const originalPublish = repo.publishMainHead.bind(repo);
+    repo.publishMainHead = async (masterKey, manifest) => { publishes += 1; return originalPublish(masterKey, manifest); };
+    const second = await executeLocalSync({ ...base(), baseline: baselineOf(first.manifest.entries) });
+    expect(second.plan.actions).toEqual([]); expect(publishes).toBe(0); expect(second.manifest.generation).toBe(1);
+    expect(await repo.readMainHead(key)).toEqual(before);
   });
 });

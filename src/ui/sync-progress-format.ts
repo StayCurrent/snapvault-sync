@@ -13,8 +13,9 @@ export function formatTransferRate(bytesPerSecond: number | undefined): string {
   return `${formatBytes(Math.round(bytesPerSecond))}/s`;
 }
 export function formatSyncProgress(progress: SyncProgress): string {
-  if (progress.phase === "uploading" || progress.phase === "downloading") {
-    const text = msg(progress.phase === "uploading" ? "progress.uploading" : "progress.downloading", { completed: progress.completed, total: progress.total, bytes: formatBytes(progress.bytes), totalBytes: formatBytes(progress.totalBytes) });
+  if (progress.phase === "uploading" || progress.phase === "downloading" || progress.phase === "recovering") {
+    const messageKey = progress.phase === "uploading" ? "progress.uploading" : progress.phase === "downloading" ? "progress.downloading" : "progress.recovering";
+    const text = msg(messageKey, { completed: progress.completed, total: progress.total, bytes: formatBytes(progress.bytes), totalBytes: formatBytes(progress.totalBytes) });
     return progress.bytesPerSecond === undefined ? text : text + msg("progress.rate", { rate: formatTransferRate(progress.bytesPerSecond) });
   }
   if (progress.phase === "applying") return msg("progress.applying");

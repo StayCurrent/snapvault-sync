@@ -50,10 +50,13 @@ import { requiresSafetyConfirmation } from "../core/sync-preferences";
 import { VaultMergeBaseStore } from "../core/merge-base";
 import { VaultBlobDownloadPartStore } from "../core/download-parts";
 import { DisconnectConfirmModal } from "./disconnect-confirm-modal";
+import { VaultScanCache } from "../core/vault-scan-cache";
+import type { SyncDeviceInfo } from "../core/sync-protocol";
 
 // OSS、S3 与桌面本地/NAS 各自使用不同密钥槽，避免两套云端同步库互相覆盖凭据、恢复码或数据密钥。
 const LEGACY_CODE = "snapvault-sync-code";
 const INSTALLATION_ID = "snapvault-sync-installation-id";
+const AUTH_REUSE_MS = 2 * 60 * 1000;
 const LABEL = (strategy: SyncStrategy): string => strategy === "bidirectional" ? msg("strategy.bidirectional") : strategy === "local-to-remote" ? msg("strategy.localToRemote") : msg("strategy.remoteToLocal");
 import { collectConflictCandidates, isMergeableTextConflict, originalPathFromConflict } from "../core/conflict-paths";
 
@@ -61,6 +64,9 @@ import { collectConflictCandidates, isMergeableTextConflict, originalPathFromCon
 export class MobileSyncController {
   constructor(readonly plugin: Plugin, readonly provider: CloudProvider = "oss") {}
   private readonly uploadCheckpoints = new LocalStorageUploadCheckpointStore(window.localStorage);
+  private scanCache = new VaultScanCache();
+  private scanCacheVaultId?: string;
+  private recentAuthorization?: { vaultId: string; deviceId: string; at: number };
   private setupDraft?: CloudSetupDraft;
   private pendingReconnectSummary?: CloudLibrarySummary;
   private get keys(): CloudSecretKeys { return this.provider === "s3" ? S3_SECRETS : OSS_SECRETS; }
@@ -96,6 +102,26 @@ export class MobileSyncController {
   }
   saveState(state: MobileStoredState): void { this.store?.save(state); }
   private credentials(): CloudCredential | null { try { const v = JSON.parse(this.app.secretStorage.getSecret(this.keys.credentials) || "null") as CloudCredential | null; return v?.accessKeyId && v.accessKeySecret ? v : null; } catch { return null; } }
+  private scanCacheStorageKey(vaultId: string): string { return `snapvault-sync:scan-index:v1:${this.provider}:${vaultId}`; }
+  private scanCacheFor(vaultId: string): VaultScanCache {
+    if (this.scanCacheVaultId === vaultId) return this.scanCache;
+    const cache = new VaultScanCache();
+    try { const raw = window.localStorage.getItem(this.scanCacheStorageKey(vaultId)); if (raw) cache.load(JSON.parse(raw) as unknown); } catch { /* A corrupt or unavailable cache only means hashing again. */ }
+    this.scanCache = cache; this.scanCacheVaultId = vaultId; return cache;
+  }
+  private persistScanCache(vaultId: string): void {
+    if (this.scanCacheVaultId !== vaultId) return;
+    try { window.localStorage.setItem(this.scanCacheStorageKey(vaultId), JSON.stringify(this.scanCache.toJSON())); } catch { /* The cache is optional. */ }
+  }
+  /** Prefer the data key already protected by SecretStorage; derive and persist it only once. */
+  private async vaultKeyFor(repo: OssEncryptedRepository, code: string | null): Promise<Uint8Array> {
+    const stored = fromBase64(this.app.secretStorage.getSecret(this.keys.dataKey) || "");
+    if (stored.byteLength === 32) return stored;
+    if (!code) throw new Error(msg("mobile.notConnected"));
+    const key = await unwrapVaultKey(code, await repo.readWrappedKey());
+    try { this.app.secretStorage.setSecret(this.keys.dataKey, toBase64(key)); } catch { /* Current operation still has the key in memory. */ }
+    return key;
+  }
   private repository(vaultId: string, state: MobileStoredState, cred: CloudCredential): OssEncryptedRepository {
     if (!state.oss) throw new Error(msg("mobile.ossMissing"));
     const c = { ...state.oss, provider: this.provider };
@@ -137,20 +163,10 @@ export class MobileSyncController {
     }
     const { repo } = await this.candidateClient(normalized, resolved);
     if (signal) repo.client.setAbortSignal(signal);
-    const code = this.code;
-    let key: Uint8Array;
-    if (code) {
-      const wrapped = await repo.readWrappedKey();
-      try { key = await unwrapVaultKey(code, wrapped); }
-      catch { throw userError("cloud.codeMismatch"); }
-    } else {
-      key = fromBase64(this.app.secretStorage.getSecret(this.keys.dataKey) || "");
-      if (key.byteLength !== 32) throw new Error(msg("mobile.notConnected"));
-    }
+    const key = await this.vaultKeyFor(repo, this.code);
     await repo.readMainHead(key);
-    const devices = await repo.listDevices(key);
     const state = this.state;
-    if (!state || !devices.some((device) => device.deviceId === state.deviceId)) throw new Error(msg("device.revoked"));
+    if (!state || !(await repo.isDeviceActive(key, state.deviceId))) throw new Error(msg("device.revoked"));
     return { targetChanged: false };
   }
   async saveConnectionEdit(input: ConnectionEditInput, signal?: AbortSignal): Promise<void> {
@@ -194,6 +210,7 @@ export class MobileSyncController {
       this.app.secretStorage.setSecret(this.keys.code, "");
       this.app.secretStorage.setSecret(this.keys.pairedVault, "");
       this.app.secretStorage.setSecret(this.keys.dataKey, "");
+      this.recentAuthorization = undefined;
       this.app.secretStorage.setSecret(this.keys.credentials, JSON.stringify(credential));
       this.rememberSetupDraft(cloudSetupDraftFromConnection(this.provider, configuration, credential.accessKeyId));
       this.pendingReconnectSummary = summary;
@@ -222,7 +239,7 @@ export class MobileSyncController {
     const repo = new OssEncryptedRepository(client, vaultIdForCode(code));
     const { dataKey, wrapped } = await createVaultKey(code); await repo.initializeWrappedKey(wrapped);
     await repo.putDevice(dataKey, buildDeviceInfo({ deviceId: state.deviceId, name: state.deviceName, platform: this.platform, appVersion: this.plugin.manifest.version }));
-    this.commitLocalConnection({ code, state, cred: resolved });
+    this.commitLocalConnection({ code, state, cred: resolved, dataKey });
     this.clearSetupDraft();
     return code;
   }
@@ -246,10 +263,10 @@ export class MobileSyncController {
     const state = this.rejoinState(vaultId, normalized, await detectThisDeviceName(this.platform, this.vaultName));
     if (head) state.lastGeneration = head.generation;
     await repo.putDevice(dataKey, buildDeviceInfo({ deviceId: state.deviceId, name: state.deviceName, platform: this.platform, appVersion: this.plugin.manifest.version }));
-    this.commitLocalConnection({ code, state, cred: resolved });
+    this.commitLocalConnection({ code, state, cred: resolved, dataKey });
     this.clearSetupDraft();
   }
-  private commitLocalConnection(input: { code: string; state: MobileStoredState; cred: CloudCredential }): void {
+  private commitLocalConnection(input: { code: string; state: MobileStoredState; cred: CloudCredential; dataKey: Uint8Array }): void {
     const previous = {
       code: this.app.secretStorage.getSecret(this.keys.code),
       pairedVault: this.app.secretStorage.getSecret(this.keys.pairedVault),
@@ -260,8 +277,9 @@ export class MobileSyncController {
       this.app.secretStorage.setSecret(this.keys.credentials, JSON.stringify(input.cred));
       this.app.secretStorage.setSecret(this.keys.code, input.code);
       this.app.secretStorage.setSecret(this.keys.pairedVault, "");
-      this.app.secretStorage.setSecret(this.keys.dataKey, "");
+      this.app.secretStorage.setSecret(this.keys.dataKey, toBase64(input.dataKey));
       this.saveState(input.state);
+      this.scanCache = new VaultScanCache(); this.scanCacheVaultId = undefined; this.recentAuthorization = undefined;
     } catch (error) {
       this.app.secretStorage.setSecret(this.keys.code, previous.code ?? "");
       this.app.secretStorage.setSecret(this.keys.pairedVault, previous.pairedVault ?? "");
@@ -288,32 +306,62 @@ export class MobileSyncController {
     return { accessKeyId, accessKeySecret, ...(securityToken ? { securityToken } : {}) };
   }
   private setConnection(connection: MobileOssConnection, cred: CloudCredential): void { this.validateConnection(connection, cred); this.app.secretStorage.setSecret(this.keys.credentials, JSON.stringify(cred)); }
-  private async unlocked(): Promise<{ code: string; state: MobileStoredState; repo: OssEncryptedRepository; key: Uint8Array; cred: CloudCredential }> {
+  private async resolvedConnection(): Promise<{ code: string; state: MobileStoredState; repo: OssEncryptedRepository; key: Uint8Array; cred: CloudCredential }> {
     const code = this.code; const vaultId = this.vaultId; const state = this.state; const cred = this.credentials(); if (!vaultId || !state?.oss || !cred) throw new Error(msg("mobile.notConnected"));
     const repo = this.repository(vaultId, state, cred);
-    const key = code ? await unwrapVaultKey(code, await repo.readWrappedKey()) : fromBase64(this.app.secretStorage.getSecret(this.keys.dataKey) || "");
+    const key = await this.vaultKeyFor(repo, code);
     if (key.byteLength !== 32) throw new Error(msg("mobile.notConnected"));
-    const devices = await repo.listDevices(key); if (!devices.some((item) => item.deviceId === state.deviceId)) throw new Error(msg("device.revoked"));
     return { code: code ?? "", state, repo, key, cred };
   }
+  private markAuthorized(repo: OssEncryptedRepository, state: MobileStoredState): void { this.recentAuthorization = { vaultId: repo.vaultId, deviceId: state.deviceId, at: Date.now() }; }
+  private authorizationIsFresh(repo: OssEncryptedRepository, state: MobileStoredState): boolean {
+    const recent = this.recentAuthorization;
+    return !!recent && recent.vaultId === repo.vaultId && recent.deviceId === state.deviceId && Date.now() - recent.at < AUTH_REUSE_MS;
+  }
+  private async unlocked(): Promise<{ code: string; state: MobileStoredState; repo: OssEncryptedRepository; key: Uint8Array; cred: CloudCredential }> {
+    const resolved = await this.resolvedConnection();
+    if (!(await resolved.repo.isDeviceActive(resolved.key, resolved.state.deviceId))) throw new Error(msg("device.revoked"));
+    this.markAuthorized(resolved.repo, resolved.state);
+    return resolved;
+  }
   private assertStrategyAllowed(state: MobileStoredState, strategy: SyncStrategy): void { if (state.newDevice && strategy === "local-to-remote") throw new Error(msg("strategyGuide.newDeviceRestricted")); }
-  async preview(strategy: SyncStrategy): Promise<MobileOssPreview> { const { key, state, repo } = await this.unlocked(); this.assertStrategyAllowed(state, strategy); return previewMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true, filter: normalizeSyncFilterSettings(state.filter) }); }
+  async preview(strategy: SyncStrategy): Promise<MobileOssPreview> {
+    const { key, state, repo } = await this.resolvedConnection();
+    this.assertStrategyAllowed(state, strategy);
+    const scanCache = this.scanCacheFor(repo.vaultId);
+    const previewPromise = previewMobileOssSync({ backend: this.backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true, filter: normalizeSyncFilterSettings(state.filter), scanCache });
+    void previewPromise.catch(() => {});
+    if (!(await repo.isDeviceActive(key, state.deviceId))) throw new Error(msg("device.revoked"));
+    this.markAuthorized(repo, state);
+    const preview = await previewPromise;
+    this.persistScanCache(repo.vaultId);
+    return preview;
+  }
   /** Live metadata-only calculation for the local filter editor. No hashes, uploads or writes. */
   async analyzeFilter(settings: SyncFilterSettings, includeConfig = this.state?.syncConfigFolder === true): Promise<SyncFilterAnalysis> { return analyzeSyncFilterCandidates(await collectMobileSyncCandidates(this.backend), normalizeSyncFilterSettings(settings), includeConfig); }
   async sync(strategy: SyncStrategy, signal: AbortSignal, onProgress?: (progress: SyncProgress) => void, abort?: () => void): Promise<MobileOssSyncResult> {
     if (isSyncActivityActive()) throw userError("sync.alreadyRunning");
     const releaseActivity = beginSyncActivity();
-    let revoked = false; let checking = false; let watchdog: number | undefined; let repo: OssEncryptedRepository | undefined;
+    let revoked = false; let repo: OssEncryptedRepository | undefined; let selfDevice: SyncDeviceInfo | undefined;
     try {
       try { await this.uploadCheckpoints.purgeExpired(UPLOAD_SESSION_TTL_MS); } catch { /* Resume metadata is best effort. */ }
-      const unlocked = await this.unlocked(); const { key, state } = unlocked; repo = unlocked.repo;
+      const unlocked = await this.resolvedConnection(); const { key, state } = unlocked; repo = unlocked.repo;
       this.assertStrategyAllowed(state, strategy);
+      if (!this.authorizationIsFresh(repo, state)) {
+        if (!(await repo.isDeviceActive(key, state.deviceId))) throw new Error(msg("device.revoked"));
+        this.markAuthorized(repo, state);
+      }
       repo.client.setAbortSignal(signal);
-      const guard = async (): Promise<void> => { const devices = await repo!.listDevices(key); if (!devices.some((item) => item.deviceId === state.deviceId)) { revoked = true; abort?.(); throw new Error(msg("device.revoked")); } };
+      const guard = async (): Promise<void> => {
+        const current = await repo!.getDevice(key, state.deviceId);
+        if (!current || current.revokedAt) { revoked = true; abort?.(); throw new Error(msg("device.revoked")); }
+        selfDevice = current;
+        this.markAuthorized(repo!, state);
+      };
       try {
-        watchdog = window.setInterval(() => { if (checking) return; checking = true; void guard().catch(() => {}).finally(() => { checking = false; }); }, 1200);
         const backend = this.backend;
-        const result = await executeMobileOssSync({ backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true, filter: normalizeSyncFilterSettings(state.filter), signal, platform: this.platform, onProgress, assertCommitAllowed: guard, mergeBaseStore: new VaultMergeBaseStore(backend) });
+        const scanCache = this.scanCacheFor(repo.vaultId);
+        const result = await executeMobileOssSync({ backend, repo, key, deviceId: state.deviceId, strategy, baseline: state.baseline, includeConfig: state.syncConfigFolder === true, filter: normalizeSyncFilterSettings(state.filter), signal, platform: this.platform, onProgress, assertCommitAllowed: guard, mergeBaseStore: new VaultMergeBaseStore(backend), scanCache });
         // The main head is already committed here. Persist local success state first;
         // device-presence bookkeeping is best-effort and must never turn a committed sync into a reported failure.
         const now = new Date();
@@ -324,14 +372,19 @@ export class MobileSyncController {
         state.lastGeneration = result.manifest.generation;
         if (result.headVersionId) state.lastObjectVersionId = result.headVersionId; else delete state.lastObjectVersionId;
         this.saveState(state);
-        try { if (!revoked) { const existing = (await repo.listDevices(key)).find((item) => item.deviceId === state.deviceId); if (existing) await repo.putDevice(key, { ...existing, name: state.deviceName, lastSeenAt: now.toISOString(), appVersion: this.plugin.manifest.version, activatedAt: existing.activatedAt ?? now.toISOString(), pendingActivation: false }); } } catch { /* committed sync remains successful; presence refresh retries next sync */ }
+        try {
+          if (!revoked) {
+            const existing = selfDevice ?? await repo.getDevice(key, state.deviceId);
+            if (existing && !existing.revokedAt) await repo.putDevice(key, { ...existing, name: state.deviceName, lastSeenAt: now.toISOString(), appVersion: this.plugin.manifest.version, activatedAt: existing.activatedAt ?? now.toISOString(), pendingActivation: false });
+          }
+        } catch { /* committed sync remains successful; presence refresh retries next sync */ }
         return result;
       } catch (error) { if (revoked) throw new Error(msg("device.revoked")); throw error; }
-      finally { if (watchdog !== undefined) window.clearInterval(watchdog); repo.client.setAbortSignal(undefined); }
+      finally { repo.client.setAbortSignal(undefined); this.persistScanCache(repo.vaultId); }
     } finally { releaseActivity(); }
   }
   recordSyncFailure(strategy: SyncStrategy, error: unknown, cancelled: boolean): void { const state = this.state; if (!state) return; const message = error instanceof Error ? error.message : String(error); state.history = appendSyncHistory(state.history, { at: new Date().toISOString(), strategy, status: cancelled ? "cancelled" : "failed", deviceName: state.deviceName, ...(cancelled ? {} : { error: message }) }); this.saveState(state); }
-  async disconnect(): Promise<void> { const store = this.store; this.app.secretStorage.setSecret(this.keys.code, ""); this.app.secretStorage.setSecret(this.keys.dataKey, ""); this.app.secretStorage.setSecret(this.keys.pairedVault, ""); this.app.secretStorage.setSecret(this.keys.credentials, ""); store?.clear(); this.clearSetupDraft(); }
+  async disconnect(): Promise<void> { const vaultId = this.vaultId; const store = this.store; this.app.secretStorage.setSecret(this.keys.code, ""); this.app.secretStorage.setSecret(this.keys.dataKey, ""); this.app.secretStorage.setSecret(this.keys.pairedVault, ""); this.app.secretStorage.setSecret(this.keys.credentials, ""); store?.clear(); this.scanCache.clear(); this.scanCacheVaultId = undefined; this.recentAuthorization = undefined; if (vaultId) { try { window.localStorage.removeItem(this.scanCacheStorageKey(vaultId)); } catch { /* Optional cache cleanup. */ } } this.clearSetupDraft(); }
   async listDevices(): Promise<Array<{ deviceId: string; name: string; platform: "desktop" | "mobile"; joinedAt: string; lastSeenAt: string }>> { const { key, repo } = await this.unlocked(); return (await repo.listDevices(key)).filter((device) => device.pendingActivation !== true && !device.revokedAt); }
   async removeDevice(deviceId: string): Promise<void> { const state = this.state; if (!state || deviceId === state.deviceId) throw new Error(msg("devices.removeFailed")); const { key, repo } = await this.unlocked(); await repo.removeDevice(key, deviceId); }
   /** 仅探测授权是否已被移除；网络/解密等其他错误不误判为下线。 */
@@ -375,7 +428,7 @@ export class MobileSyncController {
     const stableId = this.installationId;
     if (state.deviceId !== stableId) {
       const oldId = state.deviceId; state.deviceId = stableId; this.saveState(state);
-      try { const vaultId = this.vaultId; const cred = this.credentials(); if (!vaultId || !cred || !state.oss) return; const repo = this.repository(vaultId, state, cred); const key = this.code ? await unwrapVaultKey(this.code, await repo.readWrappedKey()) : fromBase64(this.app.secretStorage.getSecret(this.keys.dataKey) || ""); const devices = await repo.listDevices(key); const old = devices.find((item) => item.deviceId === oldId); if (old && old.platform === this.platform) await repo.removeDevice(key, oldId); await repo.putDevice(key, buildDeviceInfo({ deviceId: stableId, name: state.deviceName, platform: this.platform, appVersion: this.plugin.manifest.version })); } catch { /* 授权已失效时由 unlocked 的拒绝检查处理 */ }
+      try { const vaultId = this.vaultId; const cred = this.credentials(); if (!vaultId || !cred || !state.oss) return; const repo = this.repository(vaultId, state, cred); const key = await this.vaultKeyFor(repo, this.code); const devices = await repo.listDevices(key); const old = devices.find((item) => item.deviceId === oldId); if (old && old.platform === this.platform) await repo.removeDevice(key, oldId); await repo.putDevice(key, buildDeviceInfo({ deviceId: stableId, name: state.deviceName, platform: this.platform, appVersion: this.plugin.manifest.version })); } catch { /* 授权已失效时由 unlocked 的拒绝检查处理 */ }
     }
     const detected = await detectThisDeviceName(this.platform, this.vaultName);
     if (!detected || detected === state.deviceName) return;

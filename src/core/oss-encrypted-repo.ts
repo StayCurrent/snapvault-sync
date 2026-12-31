@@ -8,6 +8,7 @@ import { chunkObjectPath, chunkRanges, expectedChunkCount, isUploadSessionExpire
 import { resolveRepositoryOptions, type EncryptedRepositoryOptions, type ResolvedEncryptedRepositoryOptions } from "./encrypted-repo-options";
 import { UPLOAD_CHECKPOINT_FORMAT, type UploadCheckpoint } from "./upload-checkpoint";
 import { readRecoveryV2Record, recoveryV2ChunkPath, recoveryV2MetaPath, type RecoveryV2Record } from "./chunked-recovery";
+import { mapInBatches } from "./bounded";
 
 /**
  * OSS / S3 对象存储上的端到端加密同步仓库（桌面与移动共用，纯 Web 客户端）。
@@ -38,7 +39,7 @@ export class OssEncryptedRepository {
   async putRecord(key: Uint8Array, purpose: string, value: unknown): Promise<string> { const record = sealSyncRecord(key, this.vaultId, purpose, value); const bytes = utf8(JSON.stringify(record)); const digest = toHex(sha256(bytes)); await this.client.put(this.obj(digest), bytes); return digest; }
   async getRecord<T>(key: Uint8Array, purpose: string, digest: string): Promise<T> { const bytes = await this.client.get(this.obj(digest)); if (!bytes) throw userError("object.missing"); if (toHex(sha256(bytes)) !== digest) throw userError("object.encryptedDigestMismatch"); return openSyncRecord<T>(key, this.vaultId, purpose, JSON.parse(new TextDecoder().decode(bytes)) as EncryptedJsonRecord); }
   async putBlob(key: Uint8Array, data: Uint8Array, transfer: BlobTransferOptions = {}): Promise<BlobPutResult> {
-    const hash = toHex(sha256(data));
+    const hash = transfer.fileHash && /^[0-9a-f]{64}$/.test(transfer.fileHash) ? transfer.fileHash : toHex(sha256(data));
     if (!this.options.largeFileChunking || data.byteLength <= this.options.chunkThreshold || data.byteLength === 0) {
       const sealed = this.sealBytes(key, "blob", { data: toBase64(data) });
       await this.client.put(this.obj(sealed.digest), sealed.bytes);
@@ -94,21 +95,41 @@ export class OssEncryptedRepository {
       if (store) { try { await store.save(checkpointKey, checkpoint); } catch { /* Transfer still works without resumability. */ } }
     }
     if (!checkpoint) throw new Error("Upload checkpoint unavailable");
-    const chunks: ChunkedBlobRecord["chunks"] = [];
+    const activeSession = session;
+    const activeCheckpoint = checkpoint;
+    const chunks: ChunkedBlobRecord["chunks"] = new Array(count);
+    const missing: Array<{ index: number; offset: number; length: number }> = [];
     let transferred = 0; let resumed = 0;
     for (const range of chunkRanges(size, chunkSize)) {
-      transfer.signal?.throwIfAborted();
-      const saved = checkpoint.chunks[String(range.index)];
-      if (saved) { chunks.push({ index: range.index, ...saved }); resumed += saved.size; continue; }
-      const slice = data.slice(range.offset, range.offset + range.length); const chunkHash = toHex(sha256(slice));
-      const purpose = `blob-chunk:${fileHash}:${range.index}`;
-      const sealed = this.sealBytes(key, purpose, { data: toBase64(slice) });
-      await this.client.put(`${this.namespaceDir}/${chunkObjectPath(session.sessionId, sealed.digest)}`, sealed.bytes);
-      checkpoint.chunks[String(range.index)] = { digest: sealed.digest, hash: chunkHash, size: range.length };
-      checkpoint.updatedAt = this.options.now().toISOString();
-      if (store) { try { await store.save(checkpointKey, checkpoint); } catch { /* Best-effort checkpoint; safe to restart. */ } }
-      chunks.push({ index: range.index, digest: sealed.digest, hash: chunkHash, size: range.length });
-      transferred += range.length; transfer.onProgress?.(range.length);
+      const saved = activeCheckpoint.chunks[String(range.index)];
+      if (saved) { chunks[range.index] = { index: range.index, ...saved }; resumed += saved.size; } else missing.push(range);
+    }
+    let checkpointWrite: Promise<void> | undefined;
+    const saveProgress = (): Promise<void> => {
+      if (!store) return Promise.resolve();
+      checkpointWrite = (checkpointWrite ?? Promise.resolve()).then(async () => {
+        try { await store.save(checkpointKey, activeCheckpoint); } catch { /* Best-effort checkpoint; safe to restart. */ }
+      });
+      return checkpointWrite;
+    };
+    const batchSize = Math.max(1, Math.min(this.options.chunkUploadConcurrency, missing.length || 1));
+    for (let start = 0; start < missing.length; start += batchSize) {
+      const batch = missing.slice(start, start + batchSize);
+      const settled = await Promise.allSettled(batch.map(async (range) => {
+        transfer.signal?.throwIfAborted();
+        const slice = data.slice(range.offset, range.offset + range.length); const chunkHash = toHex(sha256(slice));
+        const purpose = `blob-chunk:${fileHash}:${range.index}`;
+        const sealed = this.sealBytes(key, purpose, { data: toBase64(slice) });
+        await this.client.put(`${this.namespaceDir}/${chunkObjectPath(activeSession.sessionId, sealed.digest)}`, sealed.bytes);
+        const descriptor = { digest: sealed.digest, hash: chunkHash, size: range.length };
+        chunks[range.index] = { index: range.index, ...descriptor };
+        activeCheckpoint.chunks[String(range.index)] = descriptor;
+        activeCheckpoint.updatedAt = this.options.now().toISOString();
+        await saveProgress();
+        transferred += range.length; transfer.onProgress?.(range.length);
+      }));
+      const failure = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
+      if (failure) throw failure.reason;
     }
     const record: ChunkedBlobRecord = { format: "snapvault-sync-chunked-blob-v1", hash: fileHash, size, chunkSize, sessionId: session.sessionId, chunks };
     readChunkedBlobRecord(record);
@@ -244,19 +265,41 @@ export class OssEncryptedRepository {
     if (this.options.checkpoints) { try { await this.options.checkpoints.purgeExpired(UPLOAD_SESSION_TTL_MS, this.options.now()); } catch { /* Best effort; upload checkpoints are local-only metadata. */ } }
     return removed;
   }
-  async listDevices(key: Uint8Array): Promise<SyncDeviceInfo[]> { const keys = (await this.client.listKeys(`${this.namespaceDir}/devices/`)).filter((key) => /^devices\/[A-Za-z0-9_-]{8,64}\.json$/.test(key.slice(this.namespaceDir.length + 1))); const result: SyncDeviceInfo[] = []; for (const full of keys) { const bytes = await this.client.get(full); if (!bytes) continue; const id = full.split("/").pop()!.slice(0, -5); const device = openSyncRecord<SyncDeviceInfo>(key, this.vaultId, `device:${id}`, JSON.parse(new TextDecoder().decode(bytes))); if (device.deviceId !== id) throw userError("device.identityMismatch"); if (!device.revokedAt) result.push(device); } return result.sort((a, b) => a.name.localeCompare(b.name)); }
+  /** Authorization check for one known device: one GET instead of LIST plus every device GET. */
+  async getDevice(key: Uint8Array, deviceId: string): Promise<SyncDeviceInfo | null> {
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(deviceId)) throw userError("device.invalid");
+    const bytes = await this.client.get(`${this.namespaceDir}/devices/${deviceId}.json`);
+    if (!bytes) return null;
+    const device = openSyncRecord<SyncDeviceInfo>(key, this.vaultId, `device:${deviceId}`, JSON.parse(new TextDecoder().decode(bytes)));
+    if (device.deviceId !== deviceId) throw userError("device.identityMismatch");
+    return device;
+  }
+  async isDeviceActive(key: Uint8Array, deviceId: string): Promise<boolean> {
+    const device = await this.getDevice(key, deviceId);
+    return device !== null && !device.revokedAt;
+  }
+  async listDevices(key: Uint8Array): Promise<SyncDeviceInfo[]> {
+    const keys = (await this.client.listKeys(`${this.namespaceDir}/devices/`)).filter((key) => /^devices\/[A-Za-z0-9_-]{8,64}\.json$/.test(key.slice(this.namespaceDir.length + 1)));
+    const result: SyncDeviceInfo[] = [];
+    for (const full of keys) {
+      const id = full.split("/").pop()!.slice(0, -5);
+      const device = await this.getDevice(key, id);
+      if (device && !device.revokedAt) result.push(device);
+    }
+    return result.sort((a, b) => a.name.localeCompare(b.name));
+  }
   /** 恢复区：远端共享 7 天副本；路径元数据与文件内容均在该加密记录内。 */
   async putRecovery(key: Uint8Array, input: { originalPath: string; reason: string; deviceId: string; data: Uint8Array; now?: Date }): Promise<OssRecoverySummary> {
     const id = toHex(randomBytes(16));
     const summary: OssRecoverySummary = { id, originalPath: input.originalPath, reason: input.reason, deletedAt: (input.now ?? this.options.now()).toISOString(), size: input.data.byteLength, hash: toHex(sha256(input.data)) };
     if (this.options.largeFileChunking && input.data.byteLength > this.options.chunkThreshold && input.data.byteLength > 0) {
-      const chunkSize = this.options.chunkSize; const chunks: RecoveryV2Record["chunks"] = [];
-      for (const range of chunkRanges(input.data.byteLength, chunkSize)) {
+      const chunkSize = this.options.chunkSize;
+      const chunks: RecoveryV2Record["chunks"] = await mapInBatches(chunkRanges(input.data.byteLength, chunkSize), this.options.chunkUploadConcurrency, async (range) => {
         const slice = input.data.slice(range.offset, range.offset + range.length);
         const sealed = this.sealBytes(key, `recovery-chunk:${id}:${range.index}`, { data: toBase64(slice) });
         await this.client.put(`${this.namespaceDir}/${recoveryV2ChunkPath(id, sealed.digest)}`, sealed.bytes);
-        chunks.push({ index: range.index, digest: sealed.digest, hash: toHex(sha256(slice)), size: range.length });
-      }
+        return { index: range.index, digest: sealed.digest, hash: toHex(sha256(slice)), size: range.length };
+      });
       const record: RecoveryV2Record = { format: "snapvault-sync-recovery-v2", ...summary, deviceId: input.deviceId, chunkSize, chunks };
       readRecoveryV2Record(record);
       await this.putSealed(key, `recovery-v2:${id}`, record, `${this.namespaceDir}/${recoveryV2MetaPath(id)}`);
@@ -267,22 +310,27 @@ export class OssEncryptedRepository {
     return summary;
   }
   async listRecovery(key: Uint8Array): Promise<OssRecoverySummary[]> {
-    const items: OssRecoverySummary[] = [];
     const legacyPrefix = `${this.namespaceDir}/recovery/`;
-    for (const full of (await this.client.listKeys(legacyPrefix)).filter((keyPath) => /^[0-9a-f]{32}\.json$/.test(keyPath.slice(legacyPrefix.length)))) {
-      const id = full.slice(legacyPrefix.length, -5); const bytes = await this.client.get(full); if (!bytes) continue;
-      const item = openSyncRecord<OssRecoveryStored>(key, this.vaultId, `recovery:${id}`, JSON.parse(new TextDecoder().decode(bytes)));
-      if (item.id !== id) throw userError("recovery.identityMismatchShort");
-      const { dataBase64: _d, deviceId: _device, ...summary } = item; items.push(summary);
-    }
     const v2Prefix = `${this.namespaceDir}/recovery-meta/`;
-    for (const full of (await this.client.listKeys(v2Prefix)).filter((keyPath) => /^[0-9a-f]{32}\.json$/.test(keyPath.slice(v2Prefix.length)))) {
-      const id = full.slice(v2Prefix.length, -5);
-      const record = readRecoveryV2Record(await this.readSealed<RecoveryV2Record>(key, `recovery-v2:${id}`, full));
-      if (record.id !== id) throw userError("recovery.identityMismatchShort");
-      const { deviceId: _device, chunkSize: _chunkSize, chunks: _chunks, format: _format, ...summary } = record; items.push(summary);
-    }
-    return items.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+    const [legacyKeys, v2Keys] = await Promise.all([this.client.listKeys(legacyPrefix), this.client.listKeys(v2Prefix)]);
+    const legacyPaths = legacyKeys.filter((keyPath) => /^[0-9a-f]{32}\.json$/.test(keyPath.slice(legacyPrefix.length)));
+    const v2Paths = v2Keys.filter((keyPath) => /^[0-9a-f]{32}\.json$/.test(keyPath.slice(v2Prefix.length)));
+    const [legacyItems, v2Items] = await Promise.all([
+      mapInBatches(legacyPaths, 6, async (full): Promise<OssRecoverySummary | null> => {
+        const id = full.slice(legacyPrefix.length, -5);
+        const bytes = await this.client.get(full); if (!bytes) return null;
+        const item = openSyncRecord<OssRecoveryStored>(key, this.vaultId, `recovery:${id}`, JSON.parse(new TextDecoder().decode(bytes)));
+        if (item.id !== id) throw userError("recovery.identityMismatchShort");
+        const { dataBase64: _d, deviceId: _device, ...summary } = item; return summary;
+      }),
+      mapInBatches(v2Paths, 6, async (full): Promise<OssRecoverySummary> => {
+        const id = full.slice(v2Prefix.length, -5);
+        const record = readRecoveryV2Record(await this.readSealed<RecoveryV2Record>(key, `recovery-v2:${id}`, full));
+        if (record.id !== id) throw userError("recovery.identityMismatchShort");
+        const { deviceId: _device, chunkSize: _chunkSize, chunks: _chunks, format: _format, ...summary } = record; return summary;
+      }),
+    ]);
+    return [...legacyItems.filter((item): item is OssRecoverySummary => item !== null), ...v2Items].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
   }
   /** 解密并校验恢复区内容；只有哈希一致才交给界面写入 Vault。 */
   async getRecoveryData(key: Uint8Array, id: string): Promise<OssRecoveryStored> {
@@ -319,10 +367,17 @@ export class OssEncryptedRepository {
     const record = readRecoveryV2Record(await this.readSealed<RecoveryV2Record>(key, `recovery-v2:${id}`, metaPath));
     if (record.id !== id) throw userError("recovery.identityMismatchShort");
     await this.client.delete(metaPath);
-    for (const chunk of record.chunks) await this.client.delete(`${this.namespaceDir}/${recoveryV2ChunkPath(id, chunk.digest)}`);
+    await mapInBatches(record.chunks, Math.max(1, Math.min(4, this.options.chunkUploadConcurrency)), async (chunk) => {
+      await this.client.delete(`${this.namespaceDir}/${recoveryV2ChunkPath(id, chunk.digest)}`);
+    });
   }
   /** 仅在下一次同步成功或明确清理时调用；到期边界由调用方时钟决定。 */
-  async purgeRecovery(key: Uint8Array, now: Date = new Date()): Promise<OssRecoverySummary[]> { const items = await this.listRecovery(key); const expired = items.filter((item) => now.getTime() - Date.parse(item.deletedAt) > 7 * 24 * 60 * 60 * 1000); for (const item of expired) await this.removeRecovery(key, item.id); return expired; }
+  async purgeRecovery(key: Uint8Array, now: Date = new Date()): Promise<OssRecoverySummary[]> {
+    const items = await this.listRecovery(key);
+    const expired = items.filter((item) => now.getTime() - Date.parse(item.deletedAt) > 7 * 24 * 60 * 60 * 1000);
+    await mapInBatches(expired, 4, async (item) => { await this.removeRecovery(key, item.id); });
+    return expired;
+  }
 }
 
 export interface OssRecoverySummary { id: string; originalPath: string; reason: string; deletedAt: string; size: number; hash: string; }

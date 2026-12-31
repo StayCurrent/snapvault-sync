@@ -141,4 +141,18 @@ describe("纯 Web 阿里云 OSS 加密仓库", () => {
     expect(await repo.listRecovery(key)).toEqual([]);
     await expect(repo.getRecoveryData(key, second.id)).rejects.toThrow();
   });
+
+  it("reads only the current device record for authorization and treats removal as inactive", async () => {
+    const fake = memoryOss();
+    const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, fake.transport), vaultId);
+    const device = { deviceId: "device-phone-a1", name: "Phone", platform: "mobile" as const, joinedAt: "2026-12-30T00:00:00.000Z", lastSeenAt: "2026-12-30T00:00:00.000Z" };
+    await repo.putDevice(key, device);
+    expect(await repo.getDevice(key, device.deviceId)).toMatchObject({ deviceId: device.deviceId, name: "Phone" });
+    expect(await repo.isDeviceActive(key, device.deviceId)).toBe(true);
+    expect(await repo.getDevice(key, "device-missing-a1")).toBeNull();
+    expect(await repo.isDeviceActive(key, "device-missing-a1")).toBe(false);
+    await expect(repo.getDevice(key, "../not-a-device")).rejects.toThrow();
+    await repo.removeDevice(key, device.deviceId);
+    expect(await repo.isDeviceActive(key, device.deviceId)).toBe(false);
+  });
 });

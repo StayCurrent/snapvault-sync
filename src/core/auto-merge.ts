@@ -4,6 +4,10 @@ import { MERGE_BASE_MAX_BYTES, type MergeBaseStore } from "./merge-base";
 import { toHex } from "./sync-code";
 import { threeWayMergeText } from "./text-merge";
 
+export const MERGE_BASE_REFRESH_MAX_FILES = 32;
+export const MERGE_BASE_REFRESH_MAX_BYTES = 4 * 1024 * 1024;
+export interface MergeBaseRefreshResult { stored: number; deferred: number; }
+
 export type AutoMergeAttempt =
   | { status: "merged"; data: Uint8Array }
   | { status: "fallback"; reason: "not-text" | "no-base" | "too-large" | "encoding" | "binary" | "conflict" | "complex" };
@@ -31,15 +35,28 @@ export async function updateMergeBases(
   store: MergeBaseStore,
   entries: ReadonlyArray<{ path: string; hash: string; size: number }>,
   read: (path: string) => Promise<Uint8Array | null>,
-): Promise<void> {
+  budget: { maxFiles?: number; maxBytes?: number } = {},
+): Promise<MergeBaseRefreshResult> {
+  const maxFiles = budget.maxFiles ?? MERGE_BASE_REFRESH_MAX_FILES;
+  const maxBytes = budget.maxBytes ?? MERGE_BASE_REFRESH_MAX_BYTES;
   const keep = new Set<string>();
+  let stored = 0;
+  let readBytes = 0;
+  let deferred = 0;
   for (const entry of entries) {
     if (!isMergeableTextConflict(entry.path) || entry.size > MERGE_BASE_MAX_BYTES) continue;
     keep.add(entry.hash);
     if (await store.has(entry.hash)) continue;
+    if (stored >= maxFiles || readBytes + entry.size > maxBytes) {
+      deferred += 1;
+      continue;
+    }
     const data = await read(entry.path);
     if (!data || data.byteLength > MERGE_BASE_MAX_BYTES || data.byteLength !== entry.size || toHex(sha256(data)) !== entry.hash) continue;
     await store.save(entry.hash, data);
+    stored += 1;
+    readBytes += data.byteLength;
   }
   await store.prune(keep);
+  return { stored, deferred };
 }

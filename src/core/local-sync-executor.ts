@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { EncryptedLocalRepository } from "./encrypted-local-repo";
 import type { OssEncryptedRepository } from "./oss-encrypted-repo";
-import { createSyncManifest, type SyncManifest, type SyncTombstone } from "./sync-protocol";
+import { createSyncManifest, syncContentEqual, type SyncManifest, type SyncTombstone } from "./sync-protocol";
 import { planSync, type SyncAction, type SyncBaseline, type SyncEntry, type SyncPlan, type SyncStrategy } from "./sync-plan";
 import { LocalSyncTransaction } from "./sync-transaction";
 import { scanSyncVaultWithFilter, type ScannedSyncFile } from "./vault-fs";
@@ -13,6 +13,7 @@ import { activeBaselineEntries, compileSyncFilter, defaultSyncFilterSettings, ne
 import { withProgressRate } from "./sync-rate";
 import { tryAutoMergeText, updateMergeBases } from "./auto-merge";
 import type { MergeBaseStore } from "./merge-base";
+import type { VaultScanCache } from "./vault-scan-cache";
 
 /** 本地同步预检结果；真正执行前必须再次读取，若远端已变化则拒绝提交。 */
 export interface LocalSyncPreview {
@@ -42,6 +43,8 @@ export interface LocalSyncInput {
   /** Local-only text base cache for conservative automatic three-way merges. */
   mergeBaseStore?: MergeBaseStore;
   onProgress?: (progress: SyncProgress) => void;
+  /** Shared preview/execution hash cache; metadata unchanged files are not read again. */
+  scanCache?: VaultScanCache;
 }
 export interface LocalSyncResult {
   manifest: SyncManifest;
@@ -87,10 +90,12 @@ export async function previewLocalSync(input: LocalSyncInput): Promise<LocalSync
   input.signal?.throwIfAborted();
   const includeConfig = input.includeConfig === true;
   const filter = compileSyncFilter(input.filter ?? defaultSyncFilterSettings(), includeConfig);
-  const scanned = await scanSyncVaultWithFilter(input.vaultRoot, input.signal, includeConfig, filter.settings);
+  const [scanned, head] = await Promise.all([
+    scanSyncVaultWithFilter(input.vaultRoot, input.signal, includeConfig, filter.settings, input.scanCache),
+    input.repo.readMainHead(input.key),
+  ]);
   const local = scanned.files;
   const localSizes = new Map(scanned.candidates.map((candidate) => [candidate.path, candidate.size]));
-  const head = await input.repo.readMainHead(input.key);
   const remote = (head?.entries ?? []).filter((entry) => filter.evaluate(entry.path, entry.size).included);
   const baseline: SyncBaseline = { entries: activeBaselineEntries(input.baseline.entries, filter, localSizes, new Map(remote.map((entry) => [entry.path, entry.size]))) };
   return { plan: planSync(input.strategy, stripLocal(local), remote, baseline), local, remote, head, candidates: scanned.candidates };
@@ -108,10 +113,12 @@ export async function executeLocalSync(input: LocalSyncInput): Promise<LocalSync
   await LocalSyncTransaction.recoverPending(input.vaultRoot);
   await input.repo.purgeExpiredDownloadParts();
   const report = withProgressRate(input.onProgress);
-  const preview = await previewLocalSync(input);
+  const [preview] = await Promise.all([
+    previewLocalSync(input),
+    // 到期恢复区仅在下一次同步开始时清理；不依赖后台计时器。
+    input.repo.purgeRecovery(input.key, now),
+  ]);
   const { plan, head } = preview;
-  // 到期恢复区仅在下一次同步开始时清理；不依赖后台计时器。
-  await input.repo.purgeRecovery(input.key, now);
   const localMap = new Map(preview.local.map((entry) => [entry.path, entry]));
   const remoteMap = byPath(preview.remote);
   const desiredLocal = new Map<string, ScannedSyncFile>(preview.local.map((entry) => [entry.path, entry]));
@@ -148,9 +155,46 @@ export async function executeLocalSync(input: LocalSyncInput): Promise<LocalSync
     if (hash !== localEntry.hash) throw userError("file.localChanged", { path: localEntry.path });
     return { path: localEntry.path, hash, size: data.byteLength, objectDigest };
   };
+  // 删除前必须先把恢复副本写到共享恢复区；多个独立删除共用有界调度，不能逐文件串行等待。
+  const deleteActions = plan.actions.filter((action) =>
+    (action.kind === "delete-local" && localMap.has(action.path)) || (action.kind === "delete-remote" && remoteMap.has(action.path))
+  );
+  if (deleteActions.length) {
+    const totalBytes = deleteActions.reduce((sum, action) => sum + (localMap.get(action.path)?.size ?? remoteMap.get(action.path)?.size ?? 0), 0);
+    let completed = 0; let recoveredBytes = 0;
+    report?.({ phase: "recovering", completed: 0, total: deleteActions.length, bytes: 0, totalBytes });
+    const largest = Math.max(...deleteActions.map((action) => localMap.get(action.path)?.size ?? remoteMap.get(action.path)?.size ?? 0));
+    // 大批次里只要含大文件，就按文件串行；小文件仍然并发。单个大文件的恢复副本由仓库内部按块并行。
+    const scheduler = new TransferScheduler({ platform: "desktop", ...(largest > input.repo.largeFileThresholdBytes ? { maximum: 1, initial: 1 } : {}) });
+    await scheduler.run(deleteActions.map((action) => async (signal: AbortSignal): Promise<void> => {
+      signal.throwIfAborted();
+      const localEntry = localMap.get(action.path); const remoteEntry = remoteMap.get(action.path);
+      if (action.kind === "delete-local" && localEntry) {
+        const key = `local:${action.path}:${localEntry.hash}:deleted`;
+        if (!recovered.has(key)) {
+          const data = new Uint8Array(await fs.readFile(path.join(input.vaultRoot, ...action.path.split("/")), signal ? { signal } : undefined));
+          signal.throwIfAborted();
+          await input.repo.putRecovery(input.key, { originalPath: action.path, reason: "deleted", deviceId: input.deviceId, data, now });
+          recovered.add(key); recoveredBytes += data.byteLength;
+        }
+      } else if (action.kind === "delete-remote" && remoteEntry) {
+        const key = `remote:${action.path}:${remoteEntry.hash}:deleted`;
+        if (!recovered.has(key)) {
+          const data = await input.repo.getBlob(input.key, assertEntry(remoteEntry).objectDigest!, remoteEntry.hash, { signal });
+          signal.throwIfAborted();
+          await input.repo.putRecovery(input.key, { originalPath: action.path, reason: "deleted", deviceId: input.deviceId, data, now });
+          recovered.add(key); recoveredBytes += data.byteLength;
+        }
+      } else {
+        throw userError("plan.unsafeChange", { kind: action.kind, path: action.path });
+      }
+      completed += 1;
+      report?.({ phase: "recovering", completed, total: deleteActions.length, bytes: recoveredBytes, totalBytes });
+    }), input.signal);
+  }
   const downloads = new Map<string, Uint8Array>();
   const downloadPaths = new Set(plan.actions.filter((a) => remoteMap.has(a.path) && (
-    a.kind === "upload" || a.kind === "download" || a.kind === "delete-remote" || (a.kind === "conflict" && a.reason !== "delete-vs-modify-local")
+    a.kind === "upload" || a.kind === "download" || (a.kind === "conflict" && a.reason !== "delete-vs-modify-local")
   )).map((a) => a.path));
   const downloadTotalBytes = [...downloadPaths].reduce((sum, filePath) => sum + (remoteMap.get(filePath)?.size ?? 0), 0);
   let downloadCompleted = 0; let downloadBytes = 0;
@@ -243,15 +287,13 @@ export async function executeLocalSync(input: LocalSyncInput): Promise<LocalSync
       continue;
     }
     if (action.kind === "delete-local" && local) {
-      await recoverLocal(local, "deleted");
       tx.stageDelete(action.path);
       desiredLocal.delete(action.path);
       desiredRemote.delete(action.path);
-      tombstones[action.path] = { deletedAt: now.toISOString(), deviceId: input.deviceId, hash: local.hash };
+      if (!tombstones[action.path]) tombstones[action.path] = { deletedAt: now.toISOString(), deviceId: input.deviceId, hash: local.hash };
       continue;
     }
     if (action.kind === "delete-remote" && remote) {
-      await recoverRemote(remote, "deleted");
       desiredRemote.delete(action.path);
       tombstones[action.path] = { deletedAt: now.toISOString(), deviceId: input.deviceId, hash: remote.hash };
       continue;
@@ -312,24 +354,27 @@ export async function executeLocalSync(input: LocalSyncInput): Promise<LocalSync
 
   // 上传远端已到位的期望状态；此时尚未发布 head，也未触碰本地笔记。
   const entries = [...desiredRemote.values()].sort((a, b) => a.path < b.path ? -1 : 1);
-  const manifest = createSyncManifest({
+  const needsPublish = !head || !syncContentEqual(head, { entries, tombstones });
+  const manifest: SyncManifest = needsPublish ? createSyncManifest({
     vaultId: input.repo.vaultId, generation: (head?.generation ?? 0) + 1, deviceId: input.deviceId,
     createdAt: now.toISOString(), previousDigest: head?.digest, entries, tombstones,
-  });
+  }) : head!;
   let headVersionId: string | undefined;
   await tx.commit(async () => {
+    if (!needsPublish) return;
     const published = await input.repo.publishMainHead(input.key, manifest);
     headVersionId = published.objectVersionId;
   }, {
     markCommitIntent: true,
     beforeCommitIntent: async () => {
-      report?.({ phase: "publishing", completed: 0, total: 1, bytes: 0, totalBytes: 0 });
+      if (needsPublish) report?.({ phase: "publishing", completed: 0, total: 1, bytes: 0, totalBytes: 0 });
       input.signal?.throwIfAborted();
       await input.assertCommitAllowed?.();
       input.signal?.throwIfAborted();
     },
     onEnterCommitIntent: () => { if ("client" in input.repo) input.repo.client.setAbortSignal(undefined); },
     verifyCommit: async () => {
+      if (!needsPublish) return "committed";
       try {
         const current = await input.repo.readMainHead(input.key);
         if (current?.digest === manifest.digest) return "committed";
@@ -338,6 +383,10 @@ export async function executeLocalSync(input: LocalSyncInput): Promise<LocalSync
       } catch { return "unknown"; }
     },
   });
+  for (const action of plan.actions) {
+    if (action.kind === "download" || action.kind === "delete-local" || action.kind === "conflict") input.scanCache?.invalidate(action.path);
+  }
+  for (const copy of conflictCopies) input.scanCache?.invalidate(copy);
   if (input.mergeBaseStore) {
     try {
       await updateMergeBases(input.mergeBaseStore, manifest.entries, async (relativePath) => {

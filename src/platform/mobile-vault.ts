@@ -6,8 +6,15 @@ import { userError } from "../i18n/errors";
 import { isSyncCandidatePath } from "../core/sync-scope";
 export { isSyncCandidatePath } from "../core/sync-scope";
 import { compileSyncFilter, defaultSyncFilterSettings, type SyncFilterCandidate, type SyncFilterSettings } from "../core/sync-filter";
+import type { VaultScanCache } from "../core/vault-scan-cache";
+import { mapInBatches } from "../core/bounded";
 
 /** 移动端 Vault 的最小抽象：路径始终为 Vault 相对 POSIX 路径，不需要 Node fs 或绝对路径。 */
+export interface MobileVaultFileStat {
+  size: number;
+  mtimeMs?: number;
+  ctimeMs?: number;
+}
 export interface MobileVaultBackend {
   listFiles(): Promise<string[]>;
   readBinary(path: string): Promise<Uint8Array>;
@@ -21,28 +28,63 @@ export interface MobileVaultBackend {
   removeFolder(path: string): Promise<void>;
   /** Optional metadata fast path; avoids reading an oversized file just to know its size. */
   sizeOf?(path: string): Promise<number>;
+  /** Optional metadata fast path for hash reuse. Missing metadata falls back to reading the file. */
+  fileStat?(path: string): Promise<MobileVaultFileStat>;
 }
 export interface MobileVaultFile extends SyncEntry { mtimeMs: number; kind: "note" | "attachment"; }
 
 /** 在桌面 Node 与移动 WebView 都兼容的扫描：只算哈希/大小，不依赖 node:path/fs。 */
-export async function scanMobileVaultWithFilter(backend: MobileVaultBackend, signal?: AbortSignal, includeConfig = false, filterSettings: SyncFilterSettings = defaultSyncFilterSettings()): Promise<{ files: MobileVaultFile[]; candidates: SyncFilterCandidate[] }> {
-  const result: MobileVaultFile[] = [];
-  const candidates: SyncFilterCandidate[] = [];
+const MOBILE_STAT_BATCH = 8;
+const MOBILE_SMALL_HASH_BATCH = 4;
+const MOBILE_SMALL_HASH_LIMIT = 512 * 1024;
+
+export async function scanMobileVaultWithFilter(backend: MobileVaultBackend, signal?: AbortSignal, includeConfig = false, filterSettings: SyncFilterSettings = defaultSyncFilterSettings(), cache?: VaultScanCache): Promise<{ files: MobileVaultFile[]; candidates: SyncFilterCandidate[] }> {
   const filter = compileSyncFilter(filterSettings, includeConfig);
-  for (const file of (await backend.listFiles()).sort()) {
-    signal?.throwIfAborted();
-    if (file.startsWith(".snapvault-sync-local/")) continue;
-    if (!isSyncCandidatePath(file, false) && file !== ".obsidian" && !file.startsWith(".obsidian/")) continue;
-    const cached = backend.sizeOf ? undefined : await backend.readBinary(file);
-    const size = backend.sizeOf ? await backend.sizeOf(file) : cached!.byteLength;
-    candidates.push({ path: file, size });
-    if (!filter.evaluate(file, size).included) continue;
-    const data = cached ?? await backend.readBinary(file);
-    signal?.throwIfAborted();
-    const extension = file.includes(".") ? file.slice(file.lastIndexOf(".")).toLowerCase() : "";
-    result.push({ path: file, hash: toHex(sha256(data)), size: data.byteLength, mtimeMs: 0, kind: extension === ".md" || extension === ".canvas" ? "note" : "attachment" });
+  const listed = (await backend.listFiles()).sort().filter((file) => !file.startsWith(".snapvault-sync-local/") && (isSyncCandidatePath(file, false) || file === ".obsidian" || file.startsWith(".obsidian/")));
+  const candidates: SyncFilterCandidate[] = [];
+  const output: Array<MobileVaultFile | undefined> = new Array(listed.length);
+  const kindOf = (file: string): MobileVaultFile["kind"] => { const extension = file.includes(".") ? file.slice(file.lastIndexOf(".")).toLowerCase() : ""; return extension === ".md" || extension === ".canvas" ? "note" : "attachment"; };
+  const fileStat = backend.fileStat ? backend.fileStat.bind(backend) : undefined;
+  if (!fileStat) {
+    // Non-Obsidian backends may expose only reading APIs; keep that path sequential.
+    for (let index = 0; index < listed.length; index += 1) {
+      const file = listed[index]!; signal?.throwIfAborted();
+      let preloaded: Uint8Array | undefined; let size: number;
+      if (backend.sizeOf) size = await backend.sizeOf(file);
+      else { preloaded = await backend.readBinary(file); size = preloaded.byteLength; }
+      candidates.push({ path: file, size });
+      if (!filter.evaluate(file, size).included) continue;
+      const data = preloaded ?? await backend.readBinary(file); signal?.throwIfAborted();
+      output[index] = { path: file, hash: toHex(sha256(data)), size, mtimeMs: 0, kind: kindOf(file) };
+    }
+    cache?.prune(candidates.map((candidate) => candidate.path));
+    return { files: output.filter((entry): entry is MobileVaultFile => entry !== undefined), candidates };
   }
-  return { files: result, candidates };
+  const metadata = await mapInBatches(listed, MOBILE_STAT_BATCH, async (file) => {
+    signal?.throwIfAborted();
+    return { file, stat: await fileStat(file) };
+  });
+  const pendingSmall: Array<{ index: number; file: string; stat: MobileVaultFileStat; kind: MobileVaultFile["kind"] }> = [];
+  const pendingLarge: typeof pendingSmall = [];
+  for (let index = 0; index < metadata.length; index += 1) {
+    const { file, stat } = metadata[index]!; candidates.push({ path: file, size: stat.size });
+    if (!filter.evaluate(file, stat.size).included) continue;
+    const kind = kindOf(file);
+    const hash = cache?.get(file, stat);
+    if (hash) { output[index] = { path: file, hash, size: stat.size, mtimeMs: stat.mtimeMs ?? 0, kind }; continue; }
+    const item = { index, file, stat, kind };
+    if (stat.size <= MOBILE_SMALL_HASH_LIMIT) pendingSmall.push(item); else pendingLarge.push(item);
+  }
+  const hashPending = async (item: (typeof pendingSmall)[number]): Promise<void> => {
+    signal?.throwIfAborted();
+    const data = await backend.readBinary(item.file); signal?.throwIfAborted();
+    const hash = toHex(sha256(data)); cache?.set(item.file, item.stat, hash);
+    output[item.index] = { path: item.file, hash, size: item.stat.size, mtimeMs: item.stat.mtimeMs ?? 0, kind: item.kind };
+  };
+  await mapInBatches(pendingSmall, MOBILE_SMALL_HASH_BATCH, hashPending);
+  for (const item of pendingLarge) await hashPending(item);
+  cache?.prune(candidates.map((candidate) => candidate.path));
+  return { files: output.filter((entry): entry is MobileVaultFile => entry !== undefined), candidates };
 }
 
 /** Metadata-only listing for the settings-page trial calculation; never hashes or reads included file bodies. */
@@ -58,8 +100,8 @@ export async function collectMobileSyncCandidates(backend: MobileVaultBackend, s
   return candidates;
 }
 
-export async function scanMobileVault(backend: MobileVaultBackend, signal?: AbortSignal, includeConfig = false, filterSettings?: SyncFilterSettings): Promise<MobileVaultFile[]> {
-  return (await scanMobileVaultWithFilter(backend, signal, includeConfig, filterSettings ?? defaultSyncFilterSettings())).files;
+export async function scanMobileVault(backend: MobileVaultBackend, signal?: AbortSignal, includeConfig = false, filterSettings?: SyncFilterSettings, cache?: VaultScanCache): Promise<MobileVaultFile[]> {
+  return (await scanMobileVaultWithFilter(backend, signal, includeConfig, filterSettings ?? defaultSyncFilterSettings(), cache)).files;
 }
 
 /**

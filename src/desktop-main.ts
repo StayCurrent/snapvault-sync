@@ -48,6 +48,8 @@ import { MobileConflictCenterModal, type MobileConflictItem } from "./ui/mobile-
 import { VaultMergeBaseStore } from "./core/merge-base";
 import { VaultBlobDownloadPartStore } from "./core/download-parts";
 import { DisconnectConfirmModal } from "./ui/disconnect-confirm-modal";
+import { VaultScanCache } from "./core/vault-scan-cache";
+import type { SyncDeviceInfo } from "./core/sync-protocol";
 
 type SyncSourceId = "local" | "oss" | "s3";
 interface StoredData {
@@ -88,6 +90,7 @@ export default class SnapVaultSyncPlugin extends Plugin {
     });
   }
   private readonly uploadCheckpoints = new LocalStorageUploadCheckpointStore(window.localStorage);
+  private readonly scanCache = new VaultScanCache();
   get vaultRoot(): string { return (this.app.vault.adapter as unknown as { getBasePath(): string }).getBasePath(); }
 
   async onload(): Promise<void> {
@@ -151,7 +154,12 @@ export default class SnapVaultSyncPlugin extends Plugin {
     const code = this.code;
     const storedKey = this.app.secretStorage.getSecret(LOCAL_DATA_KEY_SECRET);
     if (!repo || (!code && !storedKey)) throw new Error(msg("runtime.auto7"));
-    const key = code ? await unwrapVaultKey(code, await repo.readWrappedKey()) : fromBase64(storedKey!);
+    let key = fromBase64(storedKey || "");
+    if (key.byteLength !== 32 && code) {
+      key = await unwrapVaultKey(code, await repo.readWrappedKey());
+      try { this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, toBase64(key)); } catch { /* The current session keeps the derived key in memory. */ }
+    }
+    if (key.byteLength !== 32) throw new Error(msg("runtime.auto7"));
     const devices = await repo.listDevices(key); if (!devices.some((item) => item.deviceId === this.data.deviceId)) throw new Error(msg("device.revoked"));
     return { code: code ?? "", key, repo };
   }
@@ -169,7 +177,7 @@ export default class SnapVaultSyncPlugin extends Plugin {
     await repo.initializeWrappedKey(wrapped);
     const device = buildDeviceInfo({ deviceId: this.data.deviceId, name: this.data.preferences.deviceName, platform: "desktop", appVersion: this.manifest.version });
     await repo.putDevice(dataKey, device);
-    this.setCode(code); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, toBase64(dataKey)); this.data.localVaultId = repo.vaultId; this.data.targetRoot = resolved; this.data.baseline = { entries: {} }; delete this.data.lastGeneration; delete this.data.lastObjectVersionId; await this.save();
+    this.setCode(code); this.scanCache.clear(); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, toBase64(dataKey)); this.data.localVaultId = repo.vaultId; this.data.targetRoot = resolved; this.data.baseline = { entries: {} }; delete this.data.lastGeneration; delete this.data.lastObjectVersionId; await this.save();
     return code;
   }
   /** Emergency only: recover with the long-term recovery code when no authorized device is available. */
@@ -180,7 +188,7 @@ export default class SnapVaultSyncPlugin extends Plugin {
     const key = await unwrapVaultKey(code, await repo.readWrappedKey());
     const device = buildDeviceInfo({ deviceId: this.data.deviceId, name: this.data.preferences.deviceName, platform: "desktop", appVersion: this.manifest.version });
     await repo.putDevice(key, device);
-    this.setCode(code); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, toBase64(key)); this.data.localVaultId = repo.vaultId; this.data.targetRoot = path.resolve(root); this.data.baseline = { entries: {} }; delete this.data.lastGeneration; delete this.data.lastObjectVersionId; await this.save();
+    this.setCode(code); this.scanCache.clear(); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, toBase64(key)); this.data.localVaultId = repo.vaultId; this.data.targetRoot = path.resolve(root); this.data.baseline = { entries: {} }; delete this.data.lastGeneration; delete this.data.lastObjectVersionId; await this.save();
   }
   /** Authorized local/NAS device: create a five-minute offer using the shared pairing protocol. */
   async startLocalPairing(): Promise<{ session: HostPairingSession; key: Uint8Array; client: LocalPairingStore }> { const { key, repo } = await this.unlock(); const client = new LocalPairingStore(repo.root); return { session: await createPairingOffer(client, repo.vaultId, new Date()), key, client }; }
@@ -197,16 +205,16 @@ export default class SnapVaultSyncPlugin extends Plugin {
       if (!joined) await new Promise((resolve) => window.setTimeout(resolve, 500));
     }
     const repo = new EncryptedLocalRepository(path.resolve(root), joined.vaultId); const device = { ...buildDeviceInfo({ deviceId: this.data.deviceId, name: this.data.preferences.deviceName, platform: "desktop", appVersion: this.manifest.version }), pendingActivation: true };
-    this.app.secretStorage.setSecret(CODE_SECRET, ""); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, toBase64(joined.key)); this.data.localVaultId = joined.vaultId; this.data.targetRoot = path.resolve(root); this.data.baseline = { entries: {} }; this.data.lastSuccessAt = undefined; this.data.history = []; delete this.data.lastGeneration; delete this.data.lastObjectVersionId; await this.save();
+    this.scanCache.clear(); this.app.secretStorage.setSecret(CODE_SECRET, ""); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, toBase64(joined.key)); this.data.localVaultId = joined.vaultId; this.data.targetRoot = path.resolve(root); this.data.baseline = { entries: {} }; this.data.lastSuccessAt = undefined; this.data.history = []; delete this.data.lastGeneration; delete this.data.lastObjectVersionId; await this.save();
     try { await consumePairing(store, joined.sid); } catch { /* cleanup is best effort */ }
     await repo.putDevice(joined.key, device);
   }
   async preview(strategy: SyncStrategy): Promise<LocalSyncPreview> {
     const { key, repo } = await this.unlock();
-    return previewLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, includeConfig: this.data.preferences.syncConfigFolder === true, filter: normalizeSyncFilterSettings(this.data.preferences.filter) });
+    return previewLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, includeConfig: this.data.preferences.syncConfigFolder === true, filter: normalizeSyncFilterSettings(this.data.preferences.filter), scanCache: this.scanCache });
   }
   async listDevices(): Promise<Array<{ deviceId: string; name: string; platform: "desktop" | "mobile"; joinedAt: string; lastSeenAt: string }>> { const { key, repo } = await this.unlock(); return (await repo.listDevices(key)).filter((device) => device.pendingActivation !== true && !device.revokedAt).map((device) => device.deviceId === this.data.deviceId ? { ...device, name: this.data.preferences.deviceName } : device); }
-  async disconnectLocal(): Promise<void> { this.app.secretStorage.setSecret(CODE_SECRET, ""); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, ""); this.data.targetRoot = ""; delete this.data.localVaultId; this.data.baseline = { entries: {} }; delete this.data.lastSuccessAt; this.data.history = []; delete this.data.lastGeneration; delete this.data.lastObjectVersionId; await this.save(); }
+  async disconnectLocal(): Promise<void> { this.scanCache.clear(); this.app.secretStorage.setSecret(CODE_SECRET, ""); this.app.secretStorage.setSecret(LOCAL_DATA_KEY_SECRET, ""); this.data.targetRoot = ""; delete this.data.localVaultId; this.data.baseline = { entries: {} }; delete this.data.lastSuccessAt; this.data.history = []; delete this.data.lastGeneration; delete this.data.lastObjectVersionId; await this.save(); }
   async analyzeFilter(settings: SyncFilterSettings, includeConfig = this.data.preferences.syncConfigFolder === true): Promise<SyncFilterAnalysis> { return analyzeSyncFilterCandidates(await collectSyncVaultCandidates(this.vaultRoot), normalizeSyncFilterSettings(settings), includeConfig); }
   async checkLocalAuthorization(): Promise<boolean> { try { await this.unlock(); return true; } catch (error) { if (error instanceof Error && error.message === msg("device.revoked")) return false; throw error; } }
   async libraryVersionInfo(): Promise<{ generation?: number }> {
@@ -220,7 +228,7 @@ export default class SnapVaultSyncPlugin extends Plugin {
     if (this.syncing || isSyncActivityActive()) throw userError("sync.alreadyRunning");
     this.syncing = true; this.abort = new AbortController();
     const releaseActivity = beginSyncActivity();
-    const controller = this.abort; let revoked = false; let watchdog: number | undefined; let checking = false;
+    const controller = this.abort; let revoked = false; let currentDevice: SyncDeviceInfo | undefined;
     // 与 Backup 的操作习惯一致：同步中显示持续提示，并提供明确的取消入口。
     const progress = showSyncNotice(msg("runtime.auto13"), 0);
     const cancelButton = progress.messageEl.createEl("button", { text: msg("runtime.auto14") });
@@ -231,19 +239,17 @@ export default class SnapVaultSyncPlugin extends Plugin {
     try {
       try { await this.uploadCheckpoints.purgeExpired(UPLOAD_SESSION_TTL_MS); } catch { /* Resume metadata is best effort. */ }
       const { key, repo } = await this.unlock();
-      const guard = async (): Promise<void> => { const devices = await repo.listDevices(key); if (!devices.some((item) => item.deviceId === this.data.deviceId)) { revoked = true; controller.abort(); throw new Error(msg("device.revoked")); } };
-      watchdog = window.setInterval(() => { if (checking) return; checking = true; void guard().catch(() => {}).finally(() => { checking = false; }); }, 1200);
+      const guard = async (): Promise<void> => { const devices = await repo.listDevices(key); const current = devices.find((item) => item.deviceId === this.data.deviceId); if (!current) { revoked = true; controller.abort(); throw new Error(msg("device.revoked")); } currentDevice = current; };
       const result = await executeLocalSync({ vaultRoot: this.vaultRoot, repo, key, deviceId: this.data.deviceId, strategy, baseline: this.data.baseline, includeConfig: this.data.preferences.syncConfigFolder === true, filter: normalizeSyncFilterSettings(this.data.preferences.filter), signal: controller.signal, assertCommitAllowed: guard, onProgress: (value) => { updateProgress(value); updateLiveSyncProgress(value); },
         recycleOriginal: async (relativePath) => { const file = this.app.vault.getAbstractFileByPath(relativePath); if (file instanceof TFile) await this.app.vault.trash(file, true); },
-        mergeBaseStore: new VaultMergeBaseStore(new ObsidianMobileVaultBackend(this.app.vault)) });
+        mergeBaseStore: new VaultMergeBaseStore(new ObsidianMobileVaultBackend(this.app.vault)), scanCache: this.scanCache });
       completed = true;
       for (const copy of result.conflictCopies) this.knownLocalConflicts.add(copy);
       const now = new Date();
       this.data.baseline = { entries: result.baselineEntries };
       this.data.history = appendSyncHistory(this.data.history, { at: now.toISOString(), strategy, status: "success", deviceName: this.data.preferences.deviceName, upload: result.plan.counts.upload, download: result.plan.counts.download, deletedLocal: result.plan.counts["delete-local"], deletedRemote: result.plan.counts["delete-remote"], conflicts: result.conflictCopies.length });
-      this.data.lastSuccessAt = now.toISOString(); await this.save();
-      this.data.lastGeneration = result.manifest.generation; delete this.data.lastObjectVersionId; await this.save();
-      try { await guard(); const existing = (await repo.listDevices(key)).find((item) => item.deviceId === this.data.deviceId); if (existing) await repo.putDevice(key, { ...existing, name: this.data.preferences.deviceName, lastSeenAt: now.toISOString(), appVersion: this.manifest.version, activatedAt: existing.activatedAt ?? now.toISOString(), pendingActivation: false }); } catch { /* main head is already committed; presence refresh is best-effort */ }
+      this.data.lastSuccessAt = now.toISOString(); this.data.lastGeneration = result.manifest.generation; delete this.data.lastObjectVersionId; await this.save();
+      try { if (!revoked && currentDevice) await repo.putDevice(key, { ...currentDevice, name: this.data.preferences.deviceName, lastSeenAt: now.toISOString(), appVersion: this.manifest.version, activatedAt: currentDevice.activatedAt ?? now.toISOString(), pendingActivation: false }); } catch { /* main head is already committed; presence refresh is best-effort */ }
       // 未开启确认时结果也只通过右上角 Notice 告知，不弹任何结果模态框。
       if (showResultModal) new SyncResultModal(this.app, result.plan.counts, result.conflictCopies.length, () => new RecoveryModal(this).open(), () => this.openConflictCenter()).open();
       else showSyncNotice(msg("sync.completed", { uploaded: result.plan.counts.upload, downloaded: result.plan.counts.download, deletedLocal: result.plan.counts["delete-local"], deletedRemote: result.plan.counts["delete-remote"], conflicts: result.conflictCopies.length }), 8000);
@@ -256,7 +262,7 @@ export default class SnapVaultSyncPlugin extends Plugin {
       // 用户取消以可理解的提示返回；若回滚本身失败，底层会保留 journal 并抛出真实错误，不能掩盖。
       if (this.abort.signal.aborted && error instanceof DOMException && error.name === "AbortError") throw new Error(msg("runtime.auto18"));
       throw error;
-    } finally { if (watchdog !== undefined) window.clearInterval(watchdog); endLiveSyncProgress(completed); hideSyncProgressNotice(progress); this.syncing = false; this.abort = undefined; releaseActivity(); }
+    } finally { endLiveSyncProgress(completed); hideSyncProgressNotice(progress); this.syncing = false; this.abort = undefined; releaseActivity(); }
   }
   cancelSync(): void { this.abort?.abort(); }
   async listRecovery(): Promise<RecoverySummary[]> {

@@ -6,6 +6,7 @@ import { utf8 } from "./sync-code";
 import { openSyncRecord, sealSyncRecord, type EncryptedJsonRecord } from "./sync-protocol";
 import { userError } from "../i18n/errors";
 import { chunkRanges, type BlobChunkDescriptor } from "./chunked-blob";
+import { mapInBatches } from "./bounded";
 import { readRecoveryV2Record, type RecoveryV2Record } from "./chunked-recovery";
 import { resolveRepositoryOptions, type EncryptedRepositoryOptions, type ResolvedEncryptedRepositoryOptions } from "./encrypted-repo-options";
 
@@ -74,14 +75,13 @@ export class EncryptedRecoveryStore {
     const summary = { id, originalPath: input.originalPath, reason: input.reason, deletedAt: (input.now ?? this.options.now()).toISOString(), deviceId: input.deviceId, size: input.data.byteLength, hash };
     const ttlMs = input.ttlMs ?? RECOVERY_RETENTION_MS;
     if (this.options.largeFileChunking && input.data.byteLength > this.options.chunkThreshold && input.data.byteLength > 0) {
-      const chunks: BlobChunkDescriptor[] = [];
-      for (const range of chunkRanges(input.data.byteLength, this.options.chunkSize)) {
+      const chunks: BlobChunkDescriptor[] = await mapInBatches(chunkRanges(input.data.byteLength, this.options.chunkSize), this.options.chunkUploadConcurrency, async (range) => {
         const slice = input.data.slice(range.offset, range.offset + range.length);
         const record = sealSyncRecord(key, this.vaultId, `recovery-chunk:${id}:${range.index}`, { data: toBase64(slice) });
         const bytes = utf8(JSON.stringify(record)); const digest = toHex(sha256(bytes));
         await this.atomicWrite(this.v2ChunkFile(id, digest), bytes);
-        chunks.push({ index: range.index, digest, hash: toHex(sha256(slice)), size: range.length });
-      }
+        return { index: range.index, digest, hash: toHex(sha256(slice)), size: range.length };
+      });
       const record: RecoveryV2Record = { format: "snapvault-sync-recovery-v2", ...summary, chunkSize: this.options.chunkSize, chunks, ttlMs };
       readRecoveryV2Record(record);
       await this.writeSealed(key, `recovery-v2:${id}`, record, this.v2MetaFile(id));

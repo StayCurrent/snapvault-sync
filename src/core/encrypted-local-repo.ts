@@ -103,7 +103,7 @@ export class EncryptedLocalRepository {
    * 明文件内容不会出现在目录名中，重名对象按密文摘要自然隔离。
    */
   async putBlob(key: Uint8Array, data: Uint8Array, transfer: BlobTransferOptions = {}): Promise<BlobPutResult> {
-    const hash = toHex(sha256(data));
+    const hash = transfer.fileHash && /^[0-9a-f]{64}$/.test(transfer.fileHash) ? transfer.fileHash : toHex(sha256(data));
     if (!this.options.largeFileChunking || data.byteLength <= this.options.chunkThreshold || data.byteLength === 0) {
       const sealed = this.sealBytes(key, "blob", { data: toBase64(data) });
       await this.atomicPut(this.objectPath(sealed.digest), sealed.bytes, true);
@@ -157,20 +157,40 @@ export class EncryptedLocalRepository {
       if (store) { try { await store.save(checkpointKey, checkpoint); } catch { /* Transfer still works without resumability. */ } }
     }
     if (!checkpoint) throw new Error("Upload checkpoint unavailable");
-    const chunks: ChunkedBlobRecord["chunks"] = [];
+    const activeSession = session;
+    const activeCheckpoint = checkpoint;
+    const chunks: ChunkedBlobRecord["chunks"] = new Array(count);
+    const missing: Array<{ index: number; offset: number; length: number }> = [];
     let transferred = 0; let resumed = 0;
     for (const range of chunkRanges(size, chunkSize)) {
-      transfer.signal?.throwIfAborted();
-      const saved = checkpoint.chunks[String(range.index)];
-      if (saved) { chunks.push({ index: range.index, ...saved }); resumed += saved.size; continue; }
-      const slice = data.slice(range.offset, range.offset + range.length); const chunkHash = toHex(sha256(slice));
-      const sealed = this.sealBytes(key, `blob-chunk:${fileHash}:${range.index}`, { data: toBase64(slice) });
-      await this.atomicPut(this.chunkPath(session.sessionId, sealed.digest), sealed.bytes, true);
-      checkpoint.chunks[String(range.index)] = { digest: sealed.digest, hash: chunkHash, size: range.length };
-      checkpoint.updatedAt = this.options.now().toISOString();
-      if (store) { try { await store.save(checkpointKey, checkpoint); } catch { /* best effort */ } }
-      chunks.push({ index: range.index, digest: sealed.digest, hash: chunkHash, size: range.length });
-      transferred += range.length; transfer.onProgress?.(range.length);
+      const saved = activeCheckpoint.chunks[String(range.index)];
+      if (saved) { chunks[range.index] = { index: range.index, ...saved }; resumed += saved.size; } else missing.push(range);
+    }
+    let checkpointWrite: Promise<void> | undefined;
+    const saveProgress = (): Promise<void> => {
+      if (!store) return Promise.resolve();
+      checkpointWrite = (checkpointWrite ?? Promise.resolve()).then(async () => {
+        try { await store.save(checkpointKey, activeCheckpoint); } catch { /* Best-effort checkpoint; safe to restart. */ }
+      });
+      return checkpointWrite;
+    };
+    const batchSize = Math.max(1, Math.min(this.options.chunkUploadConcurrency, missing.length || 1));
+    for (let start = 0; start < missing.length; start += batchSize) {
+      const batch = missing.slice(start, start + batchSize);
+      const settled = await Promise.allSettled(batch.map(async (range) => {
+        transfer.signal?.throwIfAborted();
+        const slice = data.slice(range.offset, range.offset + range.length); const chunkHash = toHex(sha256(slice));
+        const sealed = this.sealBytes(key, `blob-chunk:${fileHash}:${range.index}`, { data: toBase64(slice) });
+        await this.atomicPut(this.chunkPath(activeSession.sessionId, sealed.digest), sealed.bytes, true);
+        const descriptor = { digest: sealed.digest, hash: chunkHash, size: range.length };
+        chunks[range.index] = { index: range.index, ...descriptor };
+        activeCheckpoint.chunks[String(range.index)] = descriptor;
+        activeCheckpoint.updatedAt = this.options.now().toISOString();
+        await saveProgress();
+        transferred += range.length; transfer.onProgress?.(range.length);
+      }));
+      const failure = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
+      if (failure) throw failure.reason;
     }
     const record: ChunkedBlobRecord = { format: "snapvault-sync-chunked-blob-v1", hash: fileHash, size, chunkSize, sessionId: session.sessionId, chunks };
     readChunkedBlobRecord(record);

@@ -70,10 +70,10 @@ describe("移动端 OSS 只读预检（不写 Vault）", () => {
     const fake = memoryOss(); const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, fake.transport as any), vaultId);
     await fs.writeFile(path.join(temp, "a.md"), "desktop");
     await executeLocalSync({ vaultRoot: temp, repo, key, deviceId: "device-laptop-a1", strategy: "bidirectional", baseline: { entries: {} } });
-    const files = new Map<string, Uint8Array>();
+    const files = new Map<string, Uint8Array>([["local.md", new TextEncoder().encode("local")]]);
     repo.publishMainHead = async () => { throw new Error("模拟手机网络断开"); };
     await expect(executeMobileOssSync({ backend: mobileBackend(files), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: {} } })).rejects.toThrow("网络断开");
-    expect(files.has("a.md")).toBe(false);
+    expect(files.has("a.md")).toBe(false); expect(files.has("local.md")).toBe(true);
   });
   it("模拟手机应用被杀后下次启动按隐藏 journal 整体回滚半应用文件", async () => {
     const files = new Map<string, Uint8Array>(); const backend = mobileBackend(files); const d = ".snapvault-sync-local/txn-crash"; const t = (s: string) => new TextEncoder().encode(s);
@@ -135,5 +135,95 @@ describe("移动端 OSS 只读预检（不写 Vault）", () => {
     expect(merged.conflictCopies).toEqual([]);
     expect(new TextDecoder().decode(mobileB.get("shared.md"))).toBe("ONE from A\ntwo\nTHREE from B\n");
     expect([...mobileB.keys()].some((path) => path.includes(".sync-conflict-"))).toBe(false);
+  });
+  it("backs up multiple local deletions concurrently before publishing tombstones", async () => {
+    const fake = memoryOss(); const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, fake.transport as any), vaultId);
+    const files = new Map<string, Uint8Array>(); for (let index = 0; index < 8; index += 1) files.set(`delete-${index}.md`, new TextEncoder().encode(`remove-${index}`));
+    const first = await executeMobileOssSync({ backend: mobileBackend(files), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: {} } });
+    const baseline = { entries: Object.fromEntries(first.manifest.entries.map((entry) => [entry.path, { hash: entry.hash, size: entry.size }])) };
+    files.clear();
+    let active = 0; let peak = 0; let recoveryCalls = 0;
+    const originalPut = repo.putRecovery.bind(repo);
+    repo.putRecovery = async (masterKey, input) => {
+      active += 1; recoveryCalls += 1; peak = Math.max(peak, active);
+      try { await new Promise((resolve) => setTimeout(resolve, 20)); return await originalPut(masterKey, input); } finally { active -= 1; }
+    };
+    let recoveryAtPublish = 0; const originalPublish = repo.publishMainHead.bind(repo);
+    repo.publishMainHead = async (masterKey, manifest) => {
+      recoveryAtPublish = [...fake.objects.keys()].filter((item) => item.includes("/recovery/")).length;
+      return originalPublish(masterKey, manifest);
+    };
+    const progress: Array<{ phase: string; completed: number; total: number; bytes: number; totalBytes: number }> = [];
+    const result = await executeMobileOssSync({ backend: mobileBackend(files), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline, platform: "mobile", onProgress: (value) => progress.push(value) });
+    expect(result.deletedRemote).toBe(8); expect(result.uploaded).toBe(0);
+    expect(recoveryCalls).toBe(8); expect(peak).toBeGreaterThan(1); expect(peak).toBeLessThanOrEqual(2);
+    expect(recoveryAtPublish).toBe(8); expect(files.size).toBe(0);
+    expect(Object.keys(result.manifest.tombstones)).toHaveLength(8);
+    expect(progress.some((value) => value.phase === "recovering" && value.total === 8 && value.totalBytes > 0)).toBe(true);
+  });
+  it("applies local deletions without republishing an unchanged remote manifest", async () => {
+    const fake = memoryOss(); const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, fake.transport as any), vaultId);
+    const deleting = new Map<string, Uint8Array>(); const receiver = new Map<string, Uint8Array>();
+    for (let index = 0; index < 8; index += 1) deleting.set(`remote-delete-${index}.md`, new TextEncoder().encode(`local-copy-${index}`));
+    const published = await executeMobileOssSync({ backend: mobileBackend(deleting), repo, key, deviceId: "device-laptop-a1", strategy: "bidirectional", baseline: { entries: {} } });
+    const received = await executeMobileOssSync({ backend: mobileBackend(receiver), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: {} } });
+    const deletingBaseline = { entries: Object.fromEntries(published.manifest.entries.map((entry) => [entry.path, { hash: entry.hash, size: entry.size }])) };
+    const receiverBaseline = { entries: Object.fromEntries(received.manifest.entries.map((entry) => [entry.path, { hash: entry.hash, size: entry.size }])) };
+    deleting.clear();
+    await executeMobileOssSync({ backend: mobileBackend(deleting), repo, key, deviceId: "device-laptop-a1", strategy: "bidirectional", baseline: deletingBaseline });
+    const current = await repo.readMainHead(key); if (!current) throw new Error("missing remote head");
+    const recoveryBefore = [...fake.objects.keys()].filter((item) => item.includes("/recovery/")).length;
+    let active = 0; let peak = 0; let recoveryCalls = 0; const originalPut = repo.putRecovery.bind(repo);
+    repo.putRecovery = async (masterKey, input) => {
+      active += 1; recoveryCalls += 1; peak = Math.max(peak, active);
+      try { await new Promise((resolve) => setTimeout(resolve, 20)); return await originalPut(masterKey, input); } finally { active -= 1; }
+    };
+    let publishes = 0; const originalPublish = repo.publishMainHead.bind(repo);
+    repo.publishMainHead = async (masterKey, manifest) => { publishes += 1; return originalPublish(masterKey, manifest); };
+    const receiverBackend = mobileBackend(receiver); const originalRemove = receiverBackend.remove.bind(receiverBackend);
+    let recoveryAtFirstDelete = -1;
+    receiverBackend.remove = async (path) => {
+      if (!path.startsWith(".snapvault-sync-local/") && recoveryAtFirstDelete < 0) recoveryAtFirstDelete = [...fake.objects.keys()].filter((item) => item.includes("/recovery/")).length;
+      return originalRemove(path);
+    };
+    const progress: Array<{ phase: string; completed: number; total: number; bytes: number; totalBytes: number }> = [];
+    const result = await executeMobileOssSync({ backend: receiverBackend, repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: receiverBaseline, platform: "mobile", onProgress: (value) => progress.push(value) });
+    expect(result.deletedLocal).toBe(8); expect(result.downloaded).toBe(0);
+    expect(recoveryCalls).toBe(8); expect(recoveryAtFirstDelete).toBe(recoveryBefore + 8);
+    expect(peak).toBeGreaterThan(1); expect(peak).toBeLessThanOrEqual(2);
+    expect(publishes).toBe(0); expect(result.manifest.generation).toBe(current.generation); expect(result.manifest.digest).toBe(current.digest);
+    expect(await repo.readMainHead(key)).toEqual(current);
+    expect(receiver.size).toBe(0); expect(Object.keys(result.manifest.tombstones)).toHaveLength(8);
+    expect(progress.some((value) => value.phase === "recovering" && value.total === 8 && value.totalBytes > 0)).toBe(true);
+  });
+  it("does not publish deletions when a recovery copy fails, leaving local files and the old head intact", async () => {
+    const fake = memoryOss(); const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, fake.transport as any), vaultId);
+    const files = new Map<string, Uint8Array>(); for (let index = 0; index < 4; index += 1) files.set(`protected-${index}.md`, new TextEncoder().encode(`keep-${index}`));
+    const first = await executeMobileOssSync({ backend: mobileBackend(files), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: {} } });
+    const baseline = { entries: Object.fromEntries(first.manifest.entries.map((entry) => [entry.path, { hash: entry.hash, size: entry.size }])) };
+    files.delete("protected-2.md");
+    let calls = 0; const originalPut = repo.putRecovery.bind(repo);
+    repo.putRecovery = async (masterKey, input) => { calls += 1; if (calls === 1) throw new Error("recovery write failed"); return originalPut(masterKey, input); };
+    await expect(executeMobileOssSync({ backend: mobileBackend(files), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline })).rejects.toThrow("recovery write failed");
+    const head = await repo.readMainHead(key);
+    expect(head?.generation).toBe(first.manifest.generation); expect(Object.keys(head?.tombstones ?? {})).toHaveLength(0);
+    expect(files.has("protected-2.md")).toBe(false); expect(files.has("protected-0.md")).toBe(true);
+  });
+  it("does not publish or advance the generation for no-change and download-only syncs", async () => {
+    const fake = memoryOss(); const repo = new OssEncryptedRepository(new OssRestClient({ region: "cn-hangzhou", bucket: "test-bucket", accessKeyId: "test-ak", accessKeySecret: "test-secret" }, fake.transport as any), vaultId);
+    const source = new Map<string, Uint8Array>([["stable.md", new TextEncoder().encode("unchanged")]]);
+    const first = await executeMobileOssSync({ backend: mobileBackend(source), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: {} } });
+    const baseline = { entries: Object.fromEntries(first.manifest.entries.map((entry) => [entry.path, { hash: entry.hash, size: entry.size }])) };
+    const before = await repo.readMainHead(key); let publishes = 0; const originalPublish = repo.publishMainHead.bind(repo);
+    repo.publishMainHead = async (masterKey, manifest) => { publishes += 1; return originalPublish(masterKey, manifest); };
+    let authorizationChecks = 0;
+    const second = await executeMobileOssSync({ backend: mobileBackend(source), repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline, assertCommitAllowed: async () => { authorizationChecks += 1; } });
+    expect([second.uploaded, second.downloaded, second.deletedLocal, second.deletedRemote]).toEqual([0, 0, 0, 0]);
+    expect(publishes).toBe(0); expect(authorizationChecks).toBe(1); expect(second.manifest.digest).toBe(first.manifest.digest); expect(second.manifest.generation).toBe(first.manifest.generation);
+    expect(await repo.readMainHead(key)).toEqual(before); expect(new TextDecoder().decode(source.get("stable.md"))).toBe("unchanged");
+    const receiver = new Map<string, Uint8Array>();
+    const joined = await executeMobileOssSync({ backend: mobileBackend(receiver), repo, key, deviceId: "device-tablet-c3", strategy: "bidirectional", baseline: { entries: {} } });
+    expect(joined.downloaded).toBe(1); expect(publishes).toBe(0); expect(joined.manifest.generation).toBe(first.manifest.generation);
+    expect(await repo.readMainHead(key)).toEqual(before); expect(new TextDecoder().decode(receiver.get("stable.md"))).toBe("unchanged");
   });
 });

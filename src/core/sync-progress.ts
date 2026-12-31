@@ -1,5 +1,5 @@
 /** 同步的真实阶段与已完成传输统计；UI 只展示当前语言格式化后的文本。 */
-export type SyncProgressPhase = "uploading" | "downloading" | "applying" | "publishing" | "done";
+export type SyncProgressPhase = "uploading" | "downloading" | "recovering" | "applying" | "publishing" | "done";
 export interface SyncProgress {
   phase: SyncProgressPhase;
   completed: number;

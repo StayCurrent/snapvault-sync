@@ -6,6 +6,7 @@ import type { SyncEntry } from "./sync-plan";
 import { CONFIG_FOLDER, isSyncCandidatePath } from "./sync-scope";
 export { isSyncCandidatePath } from "./sync-scope";
 import { compileSyncFilter, defaultSyncFilterSettings, type SyncFilterCandidate, type SyncFilterSettings } from "./sync-filter";
+import type { VaultScanCache } from "./vault-scan-cache";
 
 export type SyncFileKind = "note" | "attachment";
 const NOTE_EXTENSIONS = new Set([".md", ".canvas"]);
@@ -30,7 +31,7 @@ export async function hashFileBytes(root: string, relativePath: string, signal?:
  * Desktop-only scanner for notes and attachments. It never follows symlinks
  * and skips every dot-prefixed file/directory (including .obsidian/.trash/.git).
  */
-export async function scanSyncVaultWithFilter(root: string, signal?: AbortSignal, includeConfig = false, filterSettings: SyncFilterSettings = defaultSyncFilterSettings()): Promise<{ files: ScannedSyncFile[]; candidates: SyncFilterCandidate[] }> {
+export async function scanSyncVaultWithFilter(root: string, signal?: AbortSignal, includeConfig = false, filterSettings: SyncFilterSettings = defaultSyncFilterSettings(), cache?: VaultScanCache): Promise<{ files: ScannedSyncFile[]; candidates: SyncFilterCandidate[] }> {
   const output: ScannedSyncFile[] = [];
   const candidates: SyncFilterCandidate[] = [];
   const filter = compileSyncFilter(filterSettings, includeConfig);
@@ -53,19 +54,26 @@ export async function scanSyncVaultWithFilter(root: string, signal?: AbortSignal
         const stat = await fs.stat(absolute);
         candidates.push({ path: relative, size: stat.size });
         if (!filter.evaluate(relative, stat.size).included) continue;
-        const data = await fs.readFile(absolute, { signal });
-        output.push({ path: relative, hash: toHex(sha256(new Uint8Array(data))), size: data.byteLength, mtimeMs: stat.mtimeMs, kind: classifySyncFile(relative) });
+        const stamp = { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+        let hash = cache?.get(relative, stamp);
+        if (!hash) {
+          const data = await fs.readFile(absolute, { signal });
+          hash = toHex(sha256(new Uint8Array(data)));
+          cache?.set(relative, stamp, hash);
+        }
+        output.push({ path: relative, hash, size: stat.size, mtimeMs: stat.mtimeMs, kind: classifySyncFile(relative) });
       }
     }
   }
   await walk(root, "");
+  cache?.prune(candidates.map((candidate) => candidate.path));
   return { files: output.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0), candidates };
 }
 
 function isCandidateConfig(path: string): boolean { return path === CONFIG_FOLDER || path.startsWith(`${CONFIG_FOLDER}/`); }
 
-export async function scanSyncVault(root: string, signal?: AbortSignal, includeConfig = false, filterSettings?: SyncFilterSettings): Promise<ScannedSyncFile[]> {
-  return (await scanSyncVaultWithFilter(root, signal, includeConfig, filterSettings ?? defaultSyncFilterSettings())).files;
+export async function scanSyncVault(root: string, signal?: AbortSignal, includeConfig = false, filterSettings?: SyncFilterSettings, cache?: VaultScanCache): Promise<ScannedSyncFile[]> {
+  return (await scanSyncVaultWithFilter(root, signal, includeConfig, filterSettings ?? defaultSyncFilterSettings(), cache)).files;
 }
 
 /** Metadata-only listing for live filter trial; no file content is read or hashed. */

@@ -97,4 +97,47 @@ describe("chunked recovery area", () => {
     await store.remove(key, summary.id);
     expect(await store.list(key)).toEqual([]);
   });
+
+  it("lists legacy and chunked recovery together while issuing both prefix lists concurrently", async () => {
+    const fake = memoryOss(); let activeLists = 0; let peakLists = 0;
+    const transport = { async send(request: any) {
+      const url = new URL(request.url);
+      const isRecoveryList = request.method === "GET" && url.searchParams.get("list-type") === "2" && (url.searchParams.get("prefix") || "").includes("/recovery");
+      if (isRecoveryList) { activeLists += 1; peakLists = Math.max(peakLists, activeLists); try { await new Promise((resolve) => setTimeout(resolve, 5)); return await fake.transport.send(request); } finally { activeLists -= 1; } }
+      return fake.transport.send(request);
+    } };
+    const now = new Date("2026-12-30T00:00:00.000Z"); const client = () => new OssRestClient(config, transport as any);
+    const legacyRepo = new OssEncryptedRepository(client(), vaultId, "main", { now: () => now });
+    const v2Repo = new OssEncryptedRepository(client(), vaultId, "main", { largeFileChunking: true, chunkSize: 16, chunkThreshold: 0, now: () => now });
+    await legacyRepo.putRecovery(key, { originalPath: "legacy.md", reason: "deleted", deviceId: "device-abc123", data, now });
+    await v2Repo.putRecovery(key, { originalPath: "large.bin", reason: "overwritten", deviceId: "device-abc123", data, now: new Date(now.getTime() + 1000) });
+    const listed = await v2Repo.listRecovery(key);
+    expect(listed.map((item) => item.originalPath)).toEqual(["large.bin", "legacy.md"]);
+    expect(peakLists).toBeGreaterThan(1);
+    expect(peakLists).toBeLessThanOrEqual(2);
+  });
+  it("uploads and removes chunked recovery blocks with bounded concurrency", async () => {
+    const fake = memoryOss();
+    let putActive = 0; let putPeak = 0; let deleteActive = 0; let deletePeak = 0;
+    const transport = { async send(request: any) {
+      const isChunkPath = request.url.includes("/recovery-chunks/");
+      if (request.method === "PUT" && isChunkPath) {
+        putActive += 1; putPeak = Math.max(putPeak, putActive);
+        try { await new Promise((resolve) => setTimeout(resolve, 8)); return await fake.transport.send(request); } finally { putActive -= 1; }
+      }
+      if (request.method === "DELETE" && isChunkPath) {
+        deleteActive += 1; deletePeak = Math.max(deletePeak, deleteActive);
+        try { await new Promise((resolve) => setTimeout(resolve, 8)); return await fake.transport.send(request); } finally { deleteActive -= 1; }
+      }
+      return fake.transport.send(request);
+    } };
+    const payload = Uint8Array.from({ length: 16 * 10 }, (_, index) => (index * 9) & 255);
+    const repo = new OssEncryptedRepository(new OssRestClient(config, transport as any), vaultId, "main", { largeFileChunking: true, chunkSize: 16, chunkThreshold: 0, chunkUploadConcurrency: 3 });
+    const summary = await repo.putRecovery(key, { originalPath: "many-chunks.bin", reason: "deleted", deviceId: "device-abc123", data: payload });
+    expect(putPeak).toBeGreaterThan(1); expect(putPeak).toBeLessThanOrEqual(3);
+    expect([...fake.objects.keys()].filter((item) => item.includes("/recovery-chunks/"))).toHaveLength(expectedChunkCount(payload.byteLength, 16));
+    await repo.removeRecovery(key, summary.id);
+    expect(deletePeak).toBeGreaterThan(1); expect(deletePeak).toBeLessThanOrEqual(3);
+    expect([...fake.objects.keys()].filter((item) => item.includes("/recovery-chunks/"))).toHaveLength(0);
+  });
 });

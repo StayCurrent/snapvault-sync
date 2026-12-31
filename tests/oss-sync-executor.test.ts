@@ -26,7 +26,7 @@ describe("执行器 + 阿里云 OSS 加密仓库端到端", () => {
     await fs.writeFile(path.join(b, "笔记", "秘密.md"), "B 修改后回传");
     const g3 = await executeLocalSync({ vaultRoot: b, repo, key, deviceId: "device-phone-b2", strategy: "bidirectional", baseline: { entries: Object.fromEntries(g2.manifest.entries.map((e) => [e.path, { hash: e.hash, size: e.size }])) } });
     const g4 = await executeLocalSync({ vaultRoot: a, repo, key, deviceId: "device-laptop-a1", strategy: "bidirectional", baseline: { entries: Object.fromEntries(g1.manifest.entries.map((e) => [e.path, { hash: e.hash, size: e.size }])) } });
-    expect(g3.manifest.generation).toBe(3); expect(g4.manifest.generation).toBe(4);
+    expect(g3.manifest.generation).toBe(2); expect(g4.manifest.generation).toBe(2);
     expect(await fs.readFile(path.join(a, "笔记", "秘密.md"), "utf8")).toBe("B 修改后回传");
     expect((await repo.listRecovery(key)).some((item) => item.originalPath === "笔记/秘密.md" && item.reason === "overwritten")).toBe(true);
     for (const bytes of fake.objects.values()) {

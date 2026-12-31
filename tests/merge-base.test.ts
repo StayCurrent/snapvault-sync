@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryMergeBaseStore, VaultMergeBaseStore } from "../src/core/merge-base";
 import type { MobileVaultBackend } from "../src/platform/mobile-vault";
-import { tryAutoMergeText } from "../src/core/auto-merge";
+import { tryAutoMergeText, updateMergeBases } from "../src/core/auto-merge";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { toHex } from "../src/core/sync-code";
 
@@ -47,5 +47,29 @@ describe("local merge-base cache and auto-merge attempt", () => {
     expect(await tryAutoMergeText({ path: "note.md", baseHash, baseStore: store, localData: new Uint8Array([0xff]), remoteData: remote })).toMatchObject({ status: "fallback", reason: "encoding" });
     const corruptHash = "d".repeat(64); await store.save(corruptHash, new TextEncoder().encode("wrong base"));
     expect(await tryAutoMergeText({ path: "note.md", baseHash: corruptHash, baseStore: store, localData: local, remoteData: remote })).toMatchObject({ status: "fallback", reason: "no-base" });
+  });
+
+  it("caps merge-base warmup per sync and continues from the remaining files on later syncs", async () => {
+    const enc = new TextEncoder();
+    const files = new Map<string, Uint8Array>([
+      ["a.md", enc.encode("a")],
+      ["b.md", enc.encode("bb")],
+      ["c.md", enc.encode("ccc")],
+    ]);
+    const entries = [...files].map(([path, data]) => ({ path, hash: toHex(sha256(data)), size: data.byteLength }));
+    const store = new MemoryMergeBaseStore(); const reads: string[] = [];
+    const read = async (path: string) => { reads.push(path); return files.get(path) ?? null; };
+    expect(await updateMergeBases(store, entries, read, { maxFiles: 1 })).toEqual({ stored: 1, deferred: 2 });
+    expect(reads).toEqual(["a.md"]);
+    expect(await store.has(entries[1]!.hash)).toBe(false);
+    expect(await updateMergeBases(store, entries, read, { maxFiles: 1 })).toEqual({ stored: 1, deferred: 1 });
+    expect(reads).toEqual(["a.md", "b.md"]);
+    expect(await updateMergeBases(store, entries, read, { maxFiles: 1 })).toEqual({ stored: 1, deferred: 0 });
+    expect(reads).toEqual(["a.md", "b.md", "c.md"]);
+    for (const entry of entries) expect(await store.has(entry.hash)).toBe(true);
+    const bytesStore = new MemoryMergeBaseStore(); const byteReads: string[] = [];
+    const byteBudget = await updateMergeBases(bytesStore, entries, async (path) => { byteReads.push(path); return files.get(path) ?? null; }, { maxFiles: 10, maxBytes: 2 });
+    expect(byteBudget).toEqual({ stored: 1, deferred: 2 });
+    expect(byteReads).toEqual(["a.md"]);
   });
 });

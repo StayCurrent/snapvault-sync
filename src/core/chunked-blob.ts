@@ -4,6 +4,7 @@ export const DEFAULT_BLOB_CHUNK_SIZE = 1024 * 1024;
 export const DEFAULT_BLOB_CHUNK_THRESHOLD = 2 * 1024 * 1024;
 /** Concurrent decrypted chunks kept for one file; reading remains bounded by the final file buffer. */
 export const DEFAULT_CHUNK_DOWNLOAD_CONCURRENCY = 4;
+export const DEFAULT_CHUNK_UPLOAD_CONCURRENCY = 4;
 export const UPLOAD_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const HASH = /^[0-9a-f]{64}$/;
 const SESSION = /^[0-9a-f]{32}$/;
@@ -52,6 +53,8 @@ export interface BlobPutResult {
 export interface BlobTransferOptions {
   onProgress?: (deltaBytes: number) => void;
   signal?: AbortSignal;
+  /** SHA-256 already verified by the caller; avoids hashing the same full buffer twice. */
+  fileHash?: string;
 }
 
 export function uploadSessionPath(sessionId: string): string {

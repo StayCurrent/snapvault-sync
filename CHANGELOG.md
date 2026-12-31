@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.0.30 — 2026-12-31（已发布）
+
+1.0.30 was released on 2026-12-31; 1.0.29 was the previous public release. This version fixes card geometry, reduces sync overhead, accelerates deletion recovery with caching and bounded parallel work, and avoids unnecessary manifest generations; sync manifest formats, encryption, KDF parameters and conflict semantics are unchanged.
+
+### Rounded card geometry
+- The configuration zone is now a transparent stack of single-border cards. Obsidian 1.11's native rounded `.setting-item` cards no longer sit inside a second plugin border, and every item has one consistent border, radius and inset.
+- Full-width mobile action buttons stay inside the card padding with a unified 10px radius and clear hover state; sync zones and the device card clip their rounded contents.
+
+### Sync latency and single-file sync
+- Code-based connections reuse the data key already stored in Obsidian SecretStorage after the first successful derivation; desktop local/NAS unlock also prefers its stored key. Recovery codes and KDF parameters are unchanged.
+- A metadata-indexed scan cache reuses a file's hash only when path, size, mtime and ctime still match. Preview and execution share the cache, and mobile persists the local index under its vault namespace. Changed files rehash; corrupt caches and missing metadata fall back to normal reads. The cache contains paths, sizes, timestamps and hashes, not file bodies, and never uploads.
+- Cloud authorization checks fetch only the current device record instead of listing every device. Preview authorization runs alongside the read-only preview, a successful check is reused for up to two minutes at execution start, and the mandatory pre-commit check always performs a fresh read. No device-authorization polling runs during the transfer. Post-commit presence refresh reuses the record from the pre-commit check.
+- Directory enumeration uses bounded parallel folder batches (up to 8); metadata checks use batches of 8, small cache-miss files hash up to 4 at a time, and large files stay sequential to bound memory. Preview and execution overlap independent local scanning, remote head reads and recovery maintenance.
+- Chunked uploads send up to four independent chunks concurrently by default (`chunkUploadConcurrency` 1–8). Checkpoint writes are serialized, and a failed batch waits for in-flight peers while preserving completed chunks for resume. Legacy whole-file uploads are unchanged.
+- Recovery lists legacy and chunked prefixes concurrently and reads/removes metadata in bounded batches. Mobile upload passes the SHA-256 it already verified into `putBlob`, avoiding a second full-file hash pass.
+- Deletion sync now saves seven-day recovery copies through a bounded scheduler before applying local removals or publishing tombstones (desktop starts at four files, mobile at two, within platform caps). A batch containing a large file stays sequential across files; chunked recovery uploads follow `chunkUploadConcurrency` (default four) and recovery chunk deletion caps at four concurrent requests. A failed backup waits for in-flight work and does not publish the deletions. Progress shows a dedicated recovery-copy phase. Logical deletion still publishes manifest entries/tombstones rather than issuing a per-file cloud DELETE; unreferenced cloud objects may remain until explicit cleanup.
+- Manifest generation now advances only when the publishable entries or tombstones differ from the current head, or when a missing head is initialized. No-change and download-only syncs keep the same head and generation; applying an existing remote tombstone preserves its original device/timestamp metadata instead of writing a new tombstone. Authorization, baseline/history/success updates and the device presence refresh still run. A no-publish mobile sync keeps the existing head object VersionId in its result.
+- Merge-base warmup after a successful sync is capped at 32 files / 4 MiB per sync and continues on later syncs. Files without a base still fall back to the manual conflict center.
+
+### Validation
+- Typecheck, production build and all **54 test files / 268 tests** passed. Added coverage includes bounded directory/file scanning, scan-cache reuse, bounded parallel chunk uploads, mixed legacy/v2 recovery listing, concurrent deletion backups and their pre-commit ordering, failed-backup tombstone protection, bounded recovery chunk upload/delete, no-change/download-only generation stability, manifest content equality, shared preview/execution caches, key reuse, single-device authorization, merge-base budgets and no authorization polling during transfer. Real Android/iPad rendering, real OSS/S3 latency and large-vault storage measurements remain unverified. 1.0.30 was pushed to the public repository and released through tag `1.0.30` on 2026-12-31.
+
 ## 1.0.29 — 2026-12-30（已发布）
 
 1.0.28 was not published separately; all of its changes are included in this release.

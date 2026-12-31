@@ -105,6 +105,24 @@ describe("chunked encrypted file blobs", () => {
     expect(parts.parts.size).toBe(0);
   });
 
+  it("uploads independent chunks with bounded concurrency without changing the object format", async () => {
+    const fake = memoryOss(); let active = 0; let peak = 0;
+    const transport = { async send(request: any) {
+      if (request.method === "PUT" && request.url.includes("/chunks/")) {
+        active += 1; peak = Math.max(peak, active);
+        try { await new Promise((resolve) => setTimeout(resolve, 8)); return await fake.transport.send(request); }
+        finally { active -= 1; }
+      }
+      return fake.transport.send(request);
+    } };
+    const payload = Uint8Array.from({ length: 16 * 12 }, (_, index) => (index * 11) & 255);
+    const repo = new OssEncryptedRepository(new OssRestClient(config, transport as any), vaultId, "main", { largeFileChunking: true, chunkSize: 16, chunkThreshold: 0, chunkUploadConcurrency: 3 });
+    const result = await repo.putBlob(key, payload);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(3);
+    expect(result.hash).toBe(toHex(sha256(payload)));
+    expect(await repo.getBlob(key, result.objectDigest, result.hash)).toEqual(payload);
+  });
   it("resumes an interrupted upload from the local checkpoint instead of re-sending completed chunks", async () => {
     const fake = memoryOss(); const store = new MemoryUploadCheckpointStore();
     let chunkPuts = 0; let failAtSecond = true;
@@ -116,7 +134,7 @@ describe("chunked encrypted file blobs", () => {
       return fake.transport.send(request);
     } };
     const client = () => new OssRestClient(config, transport as any);
-    const options = { largeFileChunking: true, chunkSize: 16, chunkThreshold: 0, checkpoints: store, now: () => new Date("2026-12-30T00:00:00.000Z") };
+    const options = { largeFileChunking: true, chunkSize: 16, chunkThreshold: 0, chunkUploadConcurrency: 1, checkpoints: store, now: () => new Date("2026-12-30T00:00:00.000Z") };
     const first = new OssEncryptedRepository(client(), vaultId, "main", options);
     await expect(first.putBlob(key, data)).rejects.toThrow();
     expect(chunkPuts).toBe(2);
@@ -142,7 +160,7 @@ describe("chunked encrypted file blobs", () => {
       return fake.transport.send(request);
     } };
     const client = new OssRestClient(config, transport as any);
-    const options = { largeFileChunking: true, chunkSize: 16, chunkThreshold: 0, checkpoints: store, now: () => new Date("2026-12-30T00:00:00.000Z") };
+    const options = { largeFileChunking: true, chunkSize: 16, chunkThreshold: 0, chunkUploadConcurrency: 1, checkpoints: store, now: () => new Date("2026-12-30T00:00:00.000Z") };
     const first = new OssEncryptedRepository(client, vaultId, "main", options);
     await expect(first.putBlob(key, data)).rejects.toThrow();
     const completedChunk = [...fake.objects.keys()].find((item) => item.includes("/chunks/"))!;
@@ -167,7 +185,7 @@ describe("chunked encrypted file blobs", () => {
       return fake.transport.send(request);
     } };
     const client = new OssRestClient(config, transport as any);
-    const options = { largeFileChunking: true, chunkSize: 16, chunkThreshold: 0, checkpoints: store, now: () => now };
+    const options = { largeFileChunking: true, chunkSize: 16, chunkThreshold: 0, chunkUploadConcurrency: 1, checkpoints: store, now: () => now };
     const repo = new OssEncryptedRepository(client, vaultId, "main", options);
     const first = await repo.putBlob(key, data);
     await repo.publishMainHead(key, createSyncManifest({ vaultId, generation: 1, deviceId: "device-abc123", createdAt: now.toISOString(), entries: [{ path: "a.md", hash: first.hash, size: data.byteLength, objectDigest: first.objectDigest }] }));

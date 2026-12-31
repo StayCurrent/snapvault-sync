@@ -15,7 +15,7 @@ export function renderSyncHero(parent: HTMLElement, input: { target: string; tar
   // cleanup handle assignable until then, otherwise rendering into a detached
   // container self-unsubscribes from the temporal dead zone.
   let stopIcon: (() => void) | undefined;
-  const unsubscribe = subscribeLiveSyncProgress((state) => { if (!icon.isConnected) { stopIcon?.(); return; } const phase = state.active ? state.progress?.phase ?? "checking" : state.tone === "error" ? "error" : "idle"; const glyph = phase === "uploading" ? "↑" : phase === "downloading" ? "↓" : phase === "applying" ? "↻" : phase === "publishing" ? "⇧" : phase === "done" ? "✓" : phase === "checking" ? "…" : phase === "error" ? "!" : "✓"; icon.setText(glyph); icon.dataset.syncPhase = phase; });
+  const unsubscribe = subscribeLiveSyncProgress((state) => { if (!icon.isConnected) { stopIcon?.(); return; } const phase = state.active ? state.progress?.phase ?? "checking" : state.tone === "error" ? "error" : "idle"; const glyph = phase === "uploading" ? "↑" : phase === "downloading" ? "↓" : phase === "recovering" ? "↻" : phase === "applying" ? "↻" : phase === "publishing" ? "⇧" : phase === "done" ? "✓" : phase === "checking" ? "…" : phase === "error" ? "!" : "✓"; icon.setText(glyph); icon.dataset.syncPhase = phase; });
   stopIcon = unsubscribe;
   // A synchronous initial update may have skipped cleanup because the handle
   // did not exist yet. Unsubscribe now so detached cards never leak listeners.

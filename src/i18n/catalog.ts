@@ -37,6 +37,7 @@ export const MESSAGE_CATALOG = {
   "sync.keptConflicts": { zh: "；已保留 {count} 个冲突副本", en: "; kept {count} conflict copies" },
   "progress.uploading": { zh: "正在上传 {completed}/{total} · {bytes} / {totalBytes}", en: "Uploading {completed}/{total} · {bytes} / {totalBytes}" },
   "progress.downloading": { zh: "正在下载 {completed}/{total} · {bytes} / {totalBytes}", en: "Downloading {completed}/{total} · {bytes} / {totalBytes}" },
+  "progress.recovering": { zh: "正在保存待删除内容的恢复副本 {completed}/{total} · {bytes} / {totalBytes}", en: "Saving recovery copies for deletions {completed}/{total} · {bytes} / {totalBytes}" },
   "progress.rate": { zh: " · {rate}", en: " · {rate}" },
   "progress.applying": { zh: "正在校验并应用本地变化…", en: "Verifying and applying local changes…" },
   "progress.publishing": { zh: "正在校验并提交同步状态…", en: "Verifying and committing sync state…" },

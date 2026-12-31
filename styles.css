@@ -515,7 +515,7 @@
 @media (max-width: 720px) { .snapvault-sync-transfer-paste { padding: 9px 9px 7px; } .snapvault-sync-transfer-paste-input { min-height: 104px; } }
 
 /* 移动端自适应：操作区不再被挤压成左右两列，设备行放宽排版；配置项去掉横线框。 */
-.snapvault-sync-config > .setting-item { border-bottom: 0 !important; }
+.snapvault-sync-config > .setting-item { border-bottom: 0; }
 @media (max-width: 720px) {
   .snapvault-sync-operation-panel { flex-direction: column; align-items: stretch; gap: 11px; padding: 13px 12px; }
   .snapvault-sync-strategy-row { width: 100%; }
@@ -1118,4 +1118,173 @@
 .snapvault-sync-disconnect-actions button.mod-warning:hover { background: #991b1b; }
 @media (max-width: 720px) {
   .snapvault-sync-disconnect-actions button { flex: 1 1 auto; }
+}
+
+
+/* ===== 1.0.30: aligned configuration cards and containment =====
+   Obsidian 1.11 makes every .setting-item its own rounded card. The plugin
+   therefore renders the configuration zone as a transparent stack: each item
+   gets exactly one border, and its button is laid out inside the padding so
+   no control can cross the card's rounded corners. */
+.snapvault-sync-view {
+  --sv-card-radius: 16px;
+  --sv-config-item-radius: 14px;
+  --sv-control-radius: 10px;
+  --sv-card-border: var(--background-modifier-border);
+}
+.snapvault-sync-view .snapvault-sync-zone {
+  overflow: hidden;
+  overflow: clip;
+}
+.snapvault-sync-view .snapvault-sync-zone.snapvault-sync-config {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.snapvault-sync-view .snapvault-sync-config > .snapvault-sync-setting-heading.setting-item {
+  flex: 0 0 auto;
+  margin: 0 3px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: visible;
+}
+.snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 13px 15px;
+  border: 1px solid var(--sv-card-border);
+  border-radius: var(--sv-config-item-radius);
+  background: var(--background-secondary);
+  box-shadow: 0 2px 9px rgba(80, 60, 25, 0.05);
+  overflow: hidden;
+  overflow: clip;
+}
+.theme-dark .snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) {
+  box-shadow: 0 2px 9px rgba(0, 0, 0, 0.16);
+}
+.snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) .setting-item-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-inline-end: 0;
+}
+.snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) .setting-item-name {
+  color: var(--text-normal);
+  line-height: 1.45;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) .setting-item-description {
+  margin-top: 4px;
+  color: var(--text-muted);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) .setting-item-control {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: auto;
+  max-width: 46%;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) button:not(.mod-cta) {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  max-width: 100%;
+  min-height: 36px;
+  margin: 0;
+  padding: 7px 13px;
+  border: 1px solid color-mix(in srgb, var(--sv-card-border) 82%, #d97706 18%);
+  border-radius: var(--sv-control-radius);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: center;
+  box-shadow: none;
+}
+.snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) button:not(.mod-cta)::after {
+  margin-left: 0;
+}
+.snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) button:not(.mod-cta):hover {
+  color: var(--text-normal);
+  background: rgba(217, 119, 6, 0.11);
+  border-color: rgba(217, 119, 6, 0.36);
+}
+.snapvault-sync-view .snapvault-sync-config > .snapvault-sync-devices.is-compact {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 13px 15px 10px;
+  border: 1px solid var(--sv-card-border);
+  border-radius: var(--sv-config-item-radius);
+  background: var(--background-secondary);
+  box-shadow: 0 2px 9px rgba(80, 60, 25, 0.05);
+  overflow: hidden;
+  overflow: clip;
+}
+.theme-dark .snapvault-sync-view .snapvault-sync-config > .snapvault-sync-devices.is-compact {
+  box-shadow: 0 2px 9px rgba(0, 0, 0, 0.16);
+}
+@media (max-width: 720px) {
+  .snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 13px;
+  }
+  .snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) .setting-item-control {
+    width: 100%;
+    max-width: none;
+    justify-content: flex-start;
+  }
+  .snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) button:not(.mod-cta) {
+    width: 100%;
+    max-width: 100%;
+    min-height: 40px;
+    padding: 8px 12px;
+  }
+}
+@container (max-width: 400px) {
+  .snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 13px;
+  }
+  .snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) .setting-item-control {
+    width: 100%;
+    max-width: none;
+    justify-content: flex-start;
+  }
+  .snapvault-sync-view .snapvault-sync-config > .setting-item:not(.snapvault-sync-setting-heading) button:not(.mod-cta) {
+    width: 100%;
+    max-width: 100%;
+    min-height: 40px;
+    padding: 8px 12px;
+  }
 }

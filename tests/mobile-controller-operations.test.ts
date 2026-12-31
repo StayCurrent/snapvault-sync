@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { OssRestClient } from "../src/targets/oss-rest-client";
-import { generateSyncCode } from "../src/core/sync-code";
+import { generateSyncCode, vaultIdForCode } from "../src/core/sync-code";
 import { toBase64 } from "../src/core/sync-code";
 import { ExistingCloudLibrariesError } from "../src/core/cloud-library-discovery";
 import { OssEncryptedRepository } from "../src/core/oss-encrypted-repo";
@@ -129,6 +129,7 @@ describe("mobile cloud controller operations", () => {
     const code = await controller.create(connection, { accessKeyId: "test-ak", accessKeySecret: "test-secret" }, { allowExistingLibraries: true });
     expect(code).toMatch(/^SV-/);
     expect(secrets.get("snapvault-sync-oss-code")).toBe(code);
+    expect(secrets.get("snapvault-sync-data-key")).toHaveLength(44);
     expect(fake.objects.has(`.snapvault/sync/v1/${vaultId}/main/key.json`)).toBe(true);
   }, 60000);
 
@@ -237,5 +238,93 @@ describe("mobile cloud controller operations", () => {
     expect(new TextDecoder().decode(files.get(original))).toBe("merged result");
     expect(files.has(copy)).toBe(false);
     expect(await controller.listConflicts()).toEqual([]);
+  });
+
+  it("reuses the stored data key and checks only this device instead of listing the whole device list", async () => {
+    const fake = memoryOss(); useFakeOss(fake);
+    const { plugin, secrets } = createPlugin();
+    const controller = new MobileSyncController(plugin, "oss");
+    const code = generateSyncCode(); const id = vaultIdForCode(code); const key = Uint8Array.from({ length: 32 }, (_, index) => index + 71);
+    const repo = new OssEncryptedRepository(new OssRestClient(fakeConfig, fake.transport), id);
+    const deviceId = controller.installationId;
+    await repo.putDevice(key, { deviceId, name: "Test device", platform: "mobile", joinedAt: "2026-12-30T00:00:00.000Z", lastSeenAt: "2026-12-30T00:00:00.000Z" });
+    await repo.publishMainHead(key, createSyncManifest({ vaultId: id, generation: 1, deviceId, createdAt: "2026-12-30T00:00:00.000Z", entries: [] }));
+    secrets.set("snapvault-sync-oss-code", code);
+    secrets.set("snapvault-sync-paired-vault", "");
+    secrets.set("snapvault-sync-data-key", toBase64(key));
+    secrets.set("snapvault-sync-oss-credentials", JSON.stringify({ accessKeyId: "test-ak", accessKeySecret: "old-secret" }));
+    const state = { version: 1, deviceId, deviceName: "Test device", baseline: { entries: {} }, oss: connection, confirmBeforeEverySync: true, strategy: "bidirectional" };
+    (globalThis as any).window.localStorage.setItem(`snapvault-sync:state:${id}`, JSON.stringify(state));
+    let keyReads = 0; let listCalls = 0; const send = bridge.send!;
+    bridge.send = async (request: any) => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith("/main/key.json")) keyReads += 1;
+      if (url.searchParams.get("list-type") === "2") listCalls += 1;
+      return send(request);
+    };
+    await expect(controller.libraryVersionInfo()).resolves.toMatchObject({ generation: 1 });
+    expect(keyReads).toBe(0);
+    expect(listCalls).toBe(0);
+  });
+
+  it("reuses unchanged file hashes across previews without reading the whole vault again", async () => {
+    const fake = memoryOss(); useFakeOss(fake);
+    const { plugin, secrets } = createPlugin();
+    const files = new Map<string, Uint8Array>(); const adapter = memoryAdapter(files); (plugin.app.vault as any).adapter = adapter;
+    const enc = new TextEncoder(); for (let index = 0; index < 20; index += 1) files.set(`note-${index}.md`, enc.encode(`payload-${index}`));
+    let reads = 0; const originalRead = adapter.readBinary.bind(adapter); adapter.readBinary = async (path: string) => { reads += 1; return originalRead(path); };
+    const controller = new MobileSyncController(plugin, "oss");
+    const code = generateSyncCode(); const id = vaultIdForCode(code); const key = Uint8Array.from({ length: 32 }, (_, index) => index + 81);
+    const repo = new OssEncryptedRepository(new OssRestClient(fakeConfig, fake.transport), id);
+    const deviceId = controller.installationId;
+    await repo.putDevice(key, { deviceId, name: "Test device", platform: "mobile", joinedAt: "2026-12-30T00:00:00.000Z", lastSeenAt: "2026-12-30T00:00:00.000Z" });
+    await repo.publishMainHead(key, createSyncManifest({ vaultId: id, generation: 1, deviceId, createdAt: "2026-12-30T00:00:00.000Z", entries: [] }));
+    secrets.set("snapvault-sync-oss-code", code);
+    secrets.set("snapvault-sync-paired-vault", "");
+    secrets.set("snapvault-sync-data-key", toBase64(key));
+    secrets.set("snapvault-sync-oss-credentials", JSON.stringify({ accessKeyId: "test-ak", accessKeySecret: "old-secret" }));
+    const state = { version: 1, deviceId, deviceName: "Test device", baseline: { entries: {} }, oss: connection, confirmBeforeEverySync: true, strategy: "bidirectional" };
+    (globalThis as any).window.localStorage.setItem(`snapvault-sync:state:${id}`, JSON.stringify(state));
+    const first = await controller.preview("bidirectional");
+    expect(first.plan.actions).toHaveLength(20);
+    expect(reads).toBe(20);
+    const second = await controller.preview("bidirectional");
+    expect(second.plan.actions).toHaveLength(20);
+    expect(reads).toBe(20);
+    expect((globalThis as any).window.localStorage.getItem(`snapvault-sync:scan-index:v1:oss:${id}`)).toContain("note-0.md");
+  });
+
+  it("shares the preview hash cache with execution so unchanged files are not read in both scans", async () => {
+    const fake = memoryOss(); useFakeOss(fake);
+    const { plugin, secrets } = createPlugin();
+    const files = new Map<string, Uint8Array>(); const adapter = memoryAdapter(files); (plugin.app.vault as any).adapter = adapter;
+    for (let index = 0; index < 20; index += 1) files.set(`asset-${index}.bin`, Uint8Array.from([index, index + 1, index + 2]));
+    let reads = 0; const originalRead = adapter.readBinary.bind(adapter); adapter.readBinary = async (path: string) => { reads += 1; return originalRead(path); };
+    const controller = new MobileSyncController(plugin, "oss");
+    const code = generateSyncCode(); const id = vaultIdForCode(code); const key = Uint8Array.from({ length: 32 }, (_, index) => index + 91);
+    const repo = new OssEncryptedRepository(new OssRestClient(fakeConfig, fake.transport), id);
+    const deviceId = controller.installationId;
+    await repo.putDevice(key, { deviceId, name: "Test device", platform: "mobile", joinedAt: "2026-12-30T00:00:00.000Z", lastSeenAt: "2026-12-30T00:00:00.000Z" });
+    await repo.publishMainHead(key, createSyncManifest({ vaultId: id, generation: 1, deviceId, createdAt: "2026-12-30T00:00:00.000Z", entries: [] }));
+    secrets.set("snapvault-sync-oss-code", code);
+    secrets.set("snapvault-sync-paired-vault", "");
+    secrets.set("snapvault-sync-data-key", toBase64(key));
+    secrets.set("snapvault-sync-oss-credentials", JSON.stringify({ accessKeyId: "test-ak", accessKeySecret: "old-secret" }));
+    const state = { version: 1, deviceId, deviceName: "Test device", baseline: { entries: {} }, oss: connection, confirmBeforeEverySync: true, strategy: "bidirectional" };
+    (globalThis as any).window.localStorage.setItem(`snapvault-sync:state:${id}`, JSON.stringify(state));
+    let deviceGets = 0; const send = bridge.send!;
+    bridge.send = async (request: any) => { const url = new URL(request.url); if (request.method === "GET" && url.pathname.endsWith(`/devices/${deviceId}.json`)) deviceGets += 1; return send(request); };
+    const preview = await controller.preview("bidirectional");
+    expect(preview.plan.actions).toHaveLength(20);
+    expect(reads).toBe(20);
+    reads = 0;
+    let timerCalls = 0;
+    (globalThis as any).window.setInterval = () => { timerCalls += 1; return 0; };
+    (globalThis as any).window.clearInterval = () => {};
+    const result = await controller.sync("bidirectional", new AbortController().signal);
+    expect(result.uploaded).toBe(20);
+    expect(reads).toBe(20);
+    expect(timerCalls).toBe(0);
+    expect(deviceGets).toBe(2);
   });
 });
