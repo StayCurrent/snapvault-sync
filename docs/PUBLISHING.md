@@ -85,8 +85,14 @@
 
 - `npm run build`：类型检查、桌面 `desktop.js` 与统一入口 `main.js` 构建通过；`manifest.json` 与 `versions.json` 为 1.0.30。
 - `npm test`：54 个测试文件、268 项测试通过。新增覆盖配置卡片单层边框与裁切规则、移动端按钮边界、扫描缓存复用与序列化、有界目录/元数据扫描与小文件哈希并发、分块上传并发上限、旧/新恢复区并行列举、删除前恢复副本并发与提交前顺序、失败时不提交墓碑、恢复区分块并发上传/删除、恢复副本进度、无改动与仅下载同步不发布、空库初始化仅一次、远端墓碑保留、协议内容比较、密钥复用、单设备授权、短期授权复用、预检/执行共享读取缓存、合并基底预热预算与同步期间无授权轮询。
-- 候选包：`release/1.0.30/` 内的 plugin、original、github 三个 ZIP 与 SHA256SUMS；已生成并核验，公开包只包含发布所需文件。**1.0.30 已推送公开主分支、创建 `1.0.30` 标签，并由标签触发的 GitHub Actions 工作流创建正式 Release。** 1.0.29 已于 2026-12-30 发布，其公开 Release 记录保持不变。
+- 发布包与本地核验：`release/1.0.30/` 内的 plugin、original、github 三个 ZIP 与 SHA256SUMS；已生成并核验，公开包只包含发布所需文件。**1.0.30 已推送公开主分支、创建 `1.0.30` 标签，并由标签触发的 GitHub Actions 工作流创建正式 Release。** 1.0.29 已于 2026-12-30 发布，其公开 Release 记录保持不变。
 - 真实 Android／iPad 卡片渲染、同步与删除耗时、真实 OSS／S3 延迟、大量文件扫描索引占用和撤销期间交互仍待用户复验。
+
+### 1.0.30 公开发布记录（2026-12-31）
+
+- 公开 `main` 提交 `16dca599b83cd4b9ec419e3d05083a5c105bfde5`，annotated tag `1.0.30`（标签对象 `656731631440f106bcc3b29f7d404f5035dd4f91`）。
+- [GitHub Release 1.0.30](https://github.com/StayCurrent/snapvault-sync/releases/tag/1.0.30) 已正式发布并标记为 latest，GitHub Actions 运行 `52893286554` 成功；6 个资产与 Release 自带 `SHA256SUMS.txt` 逐项核对通过，官方插件包 `snapvault-sync-plugin.zip` SHA-256 为 `66c759f58e77ae7dd87829270da3b6649be9f21f298e67a124c4aae379453f60`。
+- 只推送了 `1.0.30` 标签，没有推送 `v1.0.30`，避免创建同名重复发布。1.0.29 的公开 Release 与资产保持不变。
 
 ### 1.0.29 公开发布记录（2026-12-30）
 
