@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { classifySyncFile, isSyncCandidatePath, scanSyncVault } from "../src/core/vault-fs";
+import { classifySyncFile, isSyncCandidatePath, scanSyncVault, scanSyncVaultWithFilter } from "../src/core/vault-fs";
 
 describe("desktop sync vault scanning", () => {
   let root: string;
@@ -73,5 +73,14 @@ describe("desktop sync vault scanning", () => {
     const optedIn = (await scanSyncVault(root, undefined, true)).map((f) => f.path);
     expect(optedIn).toEqual([".obsidian/app.json", ".obsidian/hotkeys.json", ".obsidian/icons/star.svg", ".obsidian/snippets/theme.css", ".obsidian/themes/Solarized/theme.css", "同步知识.md"].sort((a, b) => a < b ? -1 : a > b ? 1 : 0));
     expect(optedIn.some((p) => /plugins|workspace|cache|\.git|\.trash|data\.json|\.js$/.test(p))).toBe(false);
+  });
+  it("uses host file metadata for indexed files and falls back to fs.stat for missing entries", async () => {
+    await write("indexed.md", "actual"); await write("fallback.md", "fallback");
+    const actual = await fs.stat(path.join(root, "indexed.md"));
+    const index = new Map<string, { size: number; mtimeMs: number; ctimeMs: number }>([["indexed.md", { size: actual.size, mtimeMs: 42, ctimeMs: 43 }]]);
+    const scanned = await scanSyncVaultWithFilter(root, undefined, false, undefined, undefined, () => index);
+    const indexed = scanned.files.find((file) => file.path === "indexed.md"); const fallback = scanned.files.find((file) => file.path === "fallback.md");
+    expect(indexed).toMatchObject({ size: actual.size, mtimeMs: 42, hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(fallback?.hash).toMatch(/^[0-9a-f]{64}$/); expect(fallback?.mtimeMs).toBeGreaterThan(0); expect(fallback?.mtimeMs).not.toBe(42);
   });
 });

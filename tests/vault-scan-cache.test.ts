@@ -103,4 +103,19 @@ describe("metadata-backed vault scan cache", () => {
     expect(peakStats).toBeGreaterThan(1); expect(peakStats).toBeLessThanOrEqual(8);
     expect(peakReads).toBeGreaterThan(1); expect(peakReads).toBeLessThanOrEqual(4);
   });
+  it("uses host metadata and calls fileStat only for paths missing from the index", async () => {
+    const enc = new TextEncoder(); const entries = new Map<string, MemoryEntry>();
+    for (let index = 0; index < 12; index += 1) entries.set(`indexed-${index}.md`, { data: enc.encode(`content-${index}`), mtimeMs: 1000 + index, ctimeMs: 2000 + index });
+    const backend = trackedBackend(entries); const cache = new VaultScanCache();
+    const index = new Map<string, { size: number; mtimeMs: number; ctimeMs: number }>();
+    for (const [path, entry] of entries) index.set(path, { size: entry.data.byteLength, mtimeMs: entry.mtimeMs, ctimeMs: entry.ctimeMs });
+    let statCalls = 0; const originalStat = backend.fileStat.bind(backend);
+    backend.fileStat = async (path) => { statCalls += 1; return originalStat(path); };
+    backend.fileIndex = () => index;
+    const first = await scanMobileVault(backend, undefined, false, undefined, cache);
+    expect(first).toHaveLength(12); expect(statCalls).toBe(0);
+    index.delete("indexed-3.md"); statCalls = 0; backend.resetReads();
+    const second = await scanMobileVault(backend, undefined, false, undefined, cache);
+    expect(second).toEqual(first); expect(statCalls).toBe(1); expect(backend.reads).toBe(0);
+  });
 });

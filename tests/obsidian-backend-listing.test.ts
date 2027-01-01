@@ -34,4 +34,20 @@ describe("mobile Vault directory enumeration", () => {
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(8);
   });
+  it("exposes an in-memory metadata index for ordinary files only", () => {
+    const files = [
+      { path: "note.md", stat: { size: 10, mtime: 100, ctime: 90 } },
+      { path: "assets/img.png", stat: { size: 20, mtime: 200, ctime: 190 } },
+      { path: ".obsidian/app.json", stat: { size: 30, mtime: 300, ctime: 290 } },
+      { path: ".hidden.md", stat: { size: 40, mtime: 400, ctime: 390 } },
+      { path: "node_modules/pkg/readme.md", stat: { size: 50, mtime: 500, ctime: 490 } },
+      { path: "folder/.hidden/secret.md", stat: { size: 60, mtime: 600, ctime: 590 } },
+    ];
+    const backend = new ObsidianMobileVaultBackend({ getFiles: () => files } as never);
+    const index = backend.fileIndex();
+    expect([...index.keys()].sort()).toEqual(["assets/img.png", "note.md"]);
+    expect(index.get("note.md")).toEqual({ size: 10, mtimeMs: 100, ctimeMs: 90 });
+    const adapterOnly = new ObsidianMobileVaultBackend({ adapter: {} } as never);
+    expect(adapterOnly.fileIndex().size).toBe(0);
+  });
 });

@@ -6,10 +6,14 @@ import type { SyncEntry } from "./sync-plan";
 import { CONFIG_FOLDER, isSyncCandidatePath } from "./sync-scope";
 export { isSyncCandidatePath } from "./sync-scope";
 import { compileSyncFilter, defaultSyncFilterSettings, type SyncFilterCandidate, type SyncFilterSettings } from "./sync-filter";
-import type { VaultScanCache } from "./vault-scan-cache";
+import type { VaultScanCache, VaultScanStamp } from "./vault-scan-cache";
 
 export type SyncFileKind = "note" | "attachment";
 const NOTE_EXTENSIONS = new Set([".md", ".canvas"]);
+
+function usableIndexStamp(stamp: VaultScanStamp | undefined): stamp is VaultScanStamp {
+  return stamp !== undefined && Number.isFinite(stamp.size) && stamp.size >= 0 && typeof stamp.mtimeMs === "number" && Number.isFinite(stamp.mtimeMs) && (stamp.ctimeMs === undefined || (typeof stamp.ctimeMs === "number" && Number.isFinite(stamp.ctimeMs) && stamp.ctimeMs >= 0));
+}
 
 export function classifySyncFile(relativePath: string): SyncFileKind {
   return NOTE_EXTENSIONS.has(path.posix.extname(relativePath).toLowerCase()) ? "note" : "attachment";
@@ -31,7 +35,8 @@ export async function hashFileBytes(root: string, relativePath: string, signal?:
  * Desktop-only scanner for notes and attachments. It never follows symlinks
  * and skips every dot-prefixed file/directory (including .obsidian/.trash/.git).
  */
-export async function scanSyncVaultWithFilter(root: string, signal?: AbortSignal, includeConfig = false, filterSettings: SyncFilterSettings = defaultSyncFilterSettings(), cache?: VaultScanCache): Promise<{ files: ScannedSyncFile[]; candidates: SyncFilterCandidate[] }> {
+export async function scanSyncVaultWithFilter(root: string, signal?: AbortSignal, includeConfig = false, filterSettings: SyncFilterSettings = defaultSyncFilterSettings(), cache?: VaultScanCache, fileIndex?: () => ReadonlyMap<string, VaultScanStamp>): Promise<{ files: ScannedSyncFile[]; candidates: SyncFilterCandidate[] }> {
+  const indexed = fileIndex?.();
   const output: ScannedSyncFile[] = [];
   const candidates: SyncFilterCandidate[] = [];
   const filter = compileSyncFilter(filterSettings, includeConfig);
@@ -51,17 +56,21 @@ export async function scanSyncVaultWithFilter(root: string, signal?: AbortSignal
         await walk(absolute, relative);
       } else if (entry.isFile()) {
         if (!isSyncCandidatePath(relative, false) && !isCandidateConfig(relative)) continue;
-        const stat = await fs.stat(absolute);
-        candidates.push({ path: relative, size: stat.size });
-        if (!filter.evaluate(relative, stat.size).included) continue;
-        const stamp = { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+        let stamp = indexed?.get(relative);
+        if (!usableIndexStamp(stamp)) {
+          const stat = await fs.stat(absolute);
+          stamp = { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+        }
+        const size = stamp.size;
+        candidates.push({ path: relative, size });
+        if (!filter.evaluate(relative, size).included) continue;
         let hash = cache?.get(relative, stamp);
         if (!hash) {
           const data = await fs.readFile(absolute, { signal });
           hash = toHex(sha256(new Uint8Array(data)));
           cache?.set(relative, stamp, hash);
         }
-        output.push({ path: relative, hash, size: stat.size, mtimeMs: stat.mtimeMs, kind: classifySyncFile(relative) });
+        output.push({ path: relative, hash, size, mtimeMs: stamp.mtimeMs ?? 0, kind: classifySyncFile(relative) });
       }
     }
   }

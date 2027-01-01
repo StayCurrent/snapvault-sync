@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.31 — 2027-01-01（已发布）
+
+1.0.31 was released on 2027-01-01; 1.0.30 was the previous public release. This version reduces checking time in vaults with many files; sync manifests, encryption, KDF, recovery formats, generation semantics and conflict semantics are unchanged.
+
+### Faster incremental file checks
+- Existing ordinary files now take size, mtime and ctime from Obsidian's in-memory file index instead of issuing one adapter.stat or fs.stat per file. Directory enumeration still comes from the Vault adapter, so newly created/deleted paths and hidden-path rules remain authoritative; missing/invalid index entries and the opt-in safe \.obsidian subset fall back to normal stat.
+- Desktop local/NAS now persists its per-library scan index in local `localStorage`, matching mobile and desktop cloud sync. Paths, sizes, timestamps and content hashes only are stored; file bodies are never stored or uploaded. Preview and execution still share the index, and invalidation/clear rules are unchanged.
+- Only files whose metadata changed or that miss the cache are read and hashed. First-ever or cleared caches still require a full read; directory enumeration and real network latency remain.
+
+### Validation
+- Typecheck, production build and all **54 test files / 271 tests** passed. Added coverage verifies that the Obsidian metadata index excludes hidden/node_modules/config paths, the scanner falls back to fileStat only for missing entries, and desktop local scanning can use indexed metadata while fallback still reads missing files.
+- Real Obsidian desktop/mobile check timings, real OSS/S3 latency and large-vault localStorage sizes remain unverified. 1.0.31 was pushed to the public repository and released through tag `1.0.31` on 2027-01-01.
+
 ## 1.0.30 — 2026-12-31（已发布）
 
 1.0.30 was released on 2026-12-31; 1.0.29 was the previous public release. This version fixes card geometry, reduces sync overhead, accelerates deletion recovery with caching and bounded parallel work, and avoids unnecessary manifest generations; sync manifest formats, encryption, KDF parameters and conflict semantics are unchanged.

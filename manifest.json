@@ -1,7 +1,7 @@
 {
   "id": "snapvault-sync",
   "name": "SnapVault Sync",
-  "version": "1.0.30",
+  "version": "1.0.31",
   "minAppVersion": "1.11.4",
   "description": "Sync your vault across desktop and mobile with end-to-end encryption, using a local folder or mounted NAS, Alibaba Cloud OSS, or S3-compatible storage.",
   "author": "StayCurrent",

@@ -1,4 +1,6 @@
 import type { Vault } from "obsidian";
+import { isSyncCandidatePath } from "../core/sync-scope";
+import type { VaultScanStamp } from "../core/vault-scan-cache";
 import type { MobileVaultBackend } from "./mobile-vault";
 
 /**
@@ -7,8 +9,7 @@ import type { MobileVaultBackend } from "./mobile-vault";
  */
 export class ObsidianMobileVaultBackend implements MobileVaultBackend {
   constructor(private readonly vault: Vault) {}
-  /** Walk the Vault adapter rather than the lagging/ordinary-only TFile index so opt-in safe config files are visible. */
-  /** Bounded parallel tree walk; nested folders are listed concurrently while hidden rules stay identical. */
+  /** Bounded parallel tree walk; directories and new/deleted paths stay authoritative through the adapter. */
   async listFiles(): Promise<string[]> {
     const files: string[] = [];
     const queue: string[] = [""];
@@ -33,6 +34,24 @@ export class ObsidianMobileVaultBackend implements MobileVaultBackend {
       }
     }
     return files;
+  }
+  /**
+   * Metadata fast path for existing ordinary files. The adapter listing still
+   * decides which files exist; this index only replaces per-file disk stat.
+   * Hidden/.obsidian paths are intentionally absent so they keep the authoritative
+   * adapter.stat fallback, and a missing entry also falls back normally.
+   */
+  fileIndex(): ReadonlyMap<string, VaultScanStamp> {
+    const index = new Map<string, VaultScanStamp>();
+    const getFiles = (this.vault as Partial<Vault>).getFiles;
+    if (typeof getFiles !== "function") return index;
+    for (const file of this.vault.getFiles()) {
+      if (!file || !isSyncCandidatePath(file.path, false)) continue;
+      const stat = file.stat;
+      if (!stat || !Number.isFinite(stat.size) || stat.size < 0 || !Number.isFinite(stat.mtime) || !Number.isFinite(stat.ctime) || stat.ctime < 0) continue;
+      index.set(file.path, { size: stat.size, mtimeMs: stat.mtime, ctimeMs: stat.ctime });
+    }
+    return index;
   }
   async readBinary(path: string): Promise<Uint8Array> { return new Uint8Array(await this.vault.adapter.readBinary(path)); }
   async fileStat(path: string): Promise<{ size: number; mtimeMs: number; ctimeMs: number }> { const stat = await this.vault.adapter.stat(path); if (!stat) throw new Error(`Missing file: ${path}`); return { size: stat.size, mtimeMs: stat.mtime, ctimeMs: stat.ctime }; }

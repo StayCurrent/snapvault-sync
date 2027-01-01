@@ -13,7 +13,7 @@ import { activeBaselineEntries, compileSyncFilter, defaultSyncFilterSettings, ne
 import { withProgressRate } from "./sync-rate";
 import { tryAutoMergeText, updateMergeBases } from "./auto-merge";
 import type { MergeBaseStore } from "./merge-base";
-import type { VaultScanCache } from "./vault-scan-cache";
+import type { VaultScanCache, VaultScanStamp } from "./vault-scan-cache";
 
 /** 本地同步预检结果；真正执行前必须再次读取，若远端已变化则拒绝提交。 */
 export interface LocalSyncPreview {
@@ -45,6 +45,8 @@ export interface LocalSyncInput {
   onProgress?: (progress: SyncProgress) => void;
   /** Shared preview/execution hash cache; metadata unchanged files are not read again. */
   scanCache?: VaultScanCache;
+  /** Host-maintained metadata for the current Vault; missing entries fall back to fs.stat. */
+  fileIndex?: () => ReadonlyMap<string, VaultScanStamp>;
 }
 export interface LocalSyncResult {
   manifest: SyncManifest;
@@ -91,7 +93,7 @@ export async function previewLocalSync(input: LocalSyncInput): Promise<LocalSync
   const includeConfig = input.includeConfig === true;
   const filter = compileSyncFilter(input.filter ?? defaultSyncFilterSettings(), includeConfig);
   const [scanned, head] = await Promise.all([
-    scanSyncVaultWithFilter(input.vaultRoot, input.signal, includeConfig, filter.settings, input.scanCache),
+    scanSyncVaultWithFilter(input.vaultRoot, input.signal, includeConfig, filter.settings, input.scanCache, input.fileIndex),
     input.repo.readMainHead(input.key),
   ]);
   const local = scanned.files;

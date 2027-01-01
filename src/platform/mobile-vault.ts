@@ -6,7 +6,7 @@ import { userError } from "../i18n/errors";
 import { isSyncCandidatePath } from "../core/sync-scope";
 export { isSyncCandidatePath } from "../core/sync-scope";
 import { compileSyncFilter, defaultSyncFilterSettings, type SyncFilterCandidate, type SyncFilterSettings } from "../core/sync-filter";
-import type { VaultScanCache } from "../core/vault-scan-cache";
+import type { VaultScanCache, VaultScanStamp } from "../core/vault-scan-cache";
 import { mapInBatches } from "../core/bounded";
 
 /** 移动端 Vault 的最小抽象：路径始终为 Vault 相对 POSIX 路径，不需要 Node fs 或绝对路径。 */
@@ -30,6 +30,8 @@ export interface MobileVaultBackend {
   sizeOf?(path: string): Promise<number>;
   /** Optional metadata fast path for hash reuse. Missing metadata falls back to reading the file. */
   fileStat?(path: string): Promise<MobileVaultFileStat>;
+  /** Host-maintained metadata for ordinary files. Missing/invalid entries still use fileStat. */
+  fileIndex?(): ReadonlyMap<string, VaultScanStamp>;
 }
 export interface MobileVaultFile extends SyncEntry { mtimeMs: number; kind: "note" | "attachment"; }
 
@@ -37,6 +39,10 @@ export interface MobileVaultFile extends SyncEntry { mtimeMs: number; kind: "not
 const MOBILE_STAT_BATCH = 8;
 const MOBILE_SMALL_HASH_BATCH = 4;
 const MOBILE_SMALL_HASH_LIMIT = 512 * 1024;
+
+function usableIndexStamp(stamp: VaultScanStamp | undefined): stamp is VaultScanStamp {
+  return stamp !== undefined && Number.isFinite(stamp.size) && stamp.size >= 0 && typeof stamp.mtimeMs === "number" && Number.isFinite(stamp.mtimeMs) && (stamp.ctimeMs === undefined || (typeof stamp.ctimeMs === "number" && Number.isFinite(stamp.ctimeMs) && stamp.ctimeMs >= 0));
+}
 
 export async function scanMobileVaultWithFilter(backend: MobileVaultBackend, signal?: AbortSignal, includeConfig = false, filterSettings: SyncFilterSettings = defaultSyncFilterSettings(), cache?: VaultScanCache): Promise<{ files: MobileVaultFile[]; candidates: SyncFilterCandidate[] }> {
   const filter = compileSyncFilter(filterSettings, includeConfig);
@@ -60,9 +66,23 @@ export async function scanMobileVaultWithFilter(backend: MobileVaultBackend, sig
     cache?.prune(candidates.map((candidate) => candidate.path));
     return { files: output.filter((entry): entry is MobileVaultFile => entry !== undefined), candidates };
   }
-  const metadata = await mapInBatches(listed, MOBILE_STAT_BATCH, async (file) => {
-    signal?.throwIfAborted();
-    return { file, stat: await fileStat(file) };
+  const indexed = backend.fileIndex?.();
+  const metadataByPath = new Map<string, MobileVaultFileStat>();
+  if (indexed) for (const file of listed) {
+    const stamp = indexed.get(file);
+    if (usableIndexStamp(stamp)) metadataByPath.set(file, stamp);
+  }
+  const missingMetadata = listed.filter((file) => !metadataByPath.has(file));
+  if (missingMetadata.length) {
+    const fetched = await mapInBatches(missingMetadata, MOBILE_STAT_BATCH, async (file) => {
+      signal?.throwIfAborted();
+      return { file, stat: await fileStat(file) };
+    });
+    for (const item of fetched) metadataByPath.set(item.file, item.stat);
+  }
+  const metadata = listed.map((file) => {
+    const stat = metadataByPath.get(file); if (!stat) throw new Error(`Missing file metadata: ${file}`);
+    return { file, stat };
   });
   const pendingSmall: Array<{ index: number; file: string; stat: MobileVaultFileStat; kind: MobileVaultFile["kind"] }> = [];
   const pendingLarge: typeof pendingSmall = [];
