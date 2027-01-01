@@ -83,4 +83,18 @@ describe("desktop sync vault scanning", () => {
     expect(indexed).toMatchObject({ size: actual.size, mtimeMs: 42, hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(fallback?.hash).toMatch(/^[0-9a-f]{64}$/); expect(fallback?.mtimeMs).toBeGreaterThan(0); expect(fallback?.mtimeMs).not.toBe(42);
   });
+  it("walks nested folders with bounded concurrency while preserving deterministic results", async () => {
+    for (let index = 0; index < 12; index += 1) await write(`folders/dir-${String(index).padStart(2, "0")}/note.md`, `folder-${index}`);
+    const originalReaddir = fs.readdir; const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    let active = 0; let peak = 0;
+    (fs as unknown as { readdir: (...args: any[]) => Promise<unknown> }).readdir = async (...args: any[]) => {
+      active += 1; peak = Math.max(peak, active);
+      try { await delay(5); return await (originalReaddir as (...inner: any[]) => Promise<unknown>)(...args); } finally { active -= 1; }
+    };
+    try {
+      const files = await scanSyncVault(root);
+      expect(files.map((file) => file.path)).toEqual(Array.from({ length: 12 }, (_, index) => `folders/dir-${String(index).padStart(2, "0")}/note.md`));
+      expect(peak).toBeGreaterThan(1); expect(peak).toBeLessThanOrEqual(8);
+    } finally { (fs as unknown as { readdir: typeof fs.readdir }).readdir = originalReaddir; }
+  });
 });

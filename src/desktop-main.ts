@@ -69,6 +69,10 @@ const CODE_SECRET = "snapvault-sync-code";
 const LOCAL_DATA_KEY_SECRET = "snapvault-sync-local-data-key";
 const STRATEGY_LABEL = (strategy: SyncStrategy): string => strategy === "bidirectional" ? msg("strategy.bidirectional") : strategy === "local-to-remote" ? msg("strategy.localToRemote") : msg("strategy.remoteToLocal");
 
+declare const __SNAPVAULT_DESKTOP_VERSION__: string;
+/** Build-time version marker used to verify that main.js loaded its own embedded desktop runtime. */
+export const desktopRuntimeVersion = typeof __SNAPVAULT_DESKTOP_VERSION__ === "string" ? __SNAPVAULT_DESKTOP_VERSION__ : "development";
+
 /** SnapVault Sync 0.1.0 桌面本地/NAS 手动同步界面。OSS/移动端适配仍在后续里程碑。 */
 export default class SnapVaultSyncPlugin extends Plugin {
   data!: StoredData;

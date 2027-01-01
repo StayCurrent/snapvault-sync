@@ -27,6 +27,7 @@ export class ConnectionEditModal extends Modal {
     this.titleEl.setText(msg("connectionEdit.title"));
     const current = this.controller.currentConnection();
     if (!current) { this.contentEl.createEl("p", { cls: "sv-danger", text: msg("mobile.notConnected") }); return; }
+    const body = this.contentEl.createDiv({ cls: "snapvault-sync-connection-edit-body" });
     const hints = this.controller.credentialSummary();
     let region = current.region;
     let bucket = current.bucket;
@@ -65,29 +66,30 @@ export class ConnectionEditModal extends Modal {
     };
     const change = (): void => { updateMode(); };
 
-    this.contentEl.createEl("p", { text: msg("connectionEdit.desc") });
-    new Setting(this.contentEl).setName("Region").addText((t) => t.setValue(region).onChange((value) => { region = value; change(); }));
-    new Setting(this.contentEl).setName("Bucket").addText((t) => t.setValue(bucket).onChange((value) => { bucket = value; change(); }));
-    new Setting(this.contentEl).setName(msg("runtime.auto124")).addText((t) => t.setValue(prefix).onChange((value) => { prefix = value; change(); }));
-    new Setting(this.contentEl).setName(provider === "s3" ? "Endpoint" : msg("runtime.auto125")).addText((t) => t.setValue(endpoint).onChange((value) => { endpoint = value; change(); }));
-    new Setting(this.contentEl).setName("Access Key ID").addText((t) => t.setValue(accessKeyId).onChange((value) => { accessKeyId = value.trim(); change(); }));
-    new Setting(this.contentEl).setName(provider === "s3" ? "Secret Access Key" : "AccessKey Secret").setDesc(msg("runtime.auto127")).addText((t) => {
+    body.createEl("p", { cls: "snapvault-sync-connection-edit-intro", text: msg("connectionEdit.desc") });
+    new Setting(body).setName("Region").addText((t) => t.setValue(region).onChange((value) => { region = value; change(); }));
+    new Setting(body).setName("Bucket").addText((t) => t.setValue(bucket).onChange((value) => { bucket = value; change(); }));
+    new Setting(body).setName(msg("runtime.auto124")).addText((t) => t.setValue(prefix).onChange((value) => { prefix = value; change(); }));
+    new Setting(body).setName(provider === "s3" ? "Endpoint" : msg("runtime.auto125")).addText((t) => t.setValue(endpoint).onChange((value) => { endpoint = value; change(); }));
+    new Setting(body).setName("Access Key ID").addText((t) => t.setValue(accessKeyId).onChange((value) => { accessKeyId = value.trim(); change(); }));
+    new Setting(body).setName(provider === "s3" ? "Secret Access Key" : "AccessKey Secret").setDesc(msg("runtime.auto127")).addText((t) => {
       t.inputEl.type = "password";
       t.setPlaceholder(hasStoredSecret ? msg("connectionEdit.keepSecretPlaceholder") : "");
       t.onChange((value) => { secret = value; });
     });
-    new Setting(this.contentEl).setName(msg("cloud.sessionToken")).setDesc(msg("cloud.sessionTokenDesc")).addText((t) => {
+    new Setting(body).setName(msg("cloud.sessionToken")).setDesc(msg("cloud.sessionTokenDesc")).addText((t) => {
       t.inputEl.type = "password";
       t.setPlaceholder(hasStoredToken ? msg("connectionEdit.keepTokenPlaceholder") : "");
       t.onChange((value) => { token = value.trim(); });
     });
-    if (hasStoredToken) new Setting(this.contentEl).setName(msg("connectionEdit.clearSessionToken")).addToggle((toggle: ToggleComponent) => toggle.setValue(false).onChange((value) => { clearToken = value; }));
-    if (provider === "s3") new Setting(this.contentEl).setName(msg("s3.pathStyle")).setDesc(msg("s3.pathStyleDesc")).addToggle((toggle) => toggle.setValue(pathStyle).onChange((value) => { pathStyle = value; change(); }));
+    if (hasStoredToken) new Setting(body).setName(msg("connectionEdit.clearSessionToken")).addToggle((toggle: ToggleComponent) => toggle.setValue(false).onChange((value) => { clearToken = value; }));
+    if (provider === "s3") new Setting(body).setName(msg("s3.pathStyle")).setDesc(msg("s3.pathStyleDesc")).addToggle((toggle) => toggle.setValue(pathStyle).onChange((value) => { pathStyle = value; change(); }));
 
-    const targetWarning = this.contentEl.createDiv({ cls: "snapvault-sync-connection-result is-error is-hidden" });
-    const switchWarning = this.contentEl.createDiv({ cls: "snapvault-sync-connection-result is-error is-hidden" });
-    const status = this.contentEl.createDiv({ cls: "snapvault-sync-connection-result" });
-    new Setting(this.contentEl)
+    const targetWarning = body.createDiv({ cls: "snapvault-sync-connection-result is-error is-hidden" });
+    const switchWarning = body.createDiv({ cls: "snapvault-sync-connection-result is-error is-hidden" });
+    const status = body.createDiv({ cls: "snapvault-sync-connection-result" });
+    const footer = body.createDiv({ cls: "snapvault-sync-connection-edit-footer" });
+    new Setting(footer)
       .addButton((b) => b.setButtonText(msg("common.cancel")).onClick(() => this.close()))
       .addButton((b) => { primary = b; b.setButtonText(msg("connectionEdit.testAndSave")).setCta(); b.onClick(() => void this.verify(primary!, switchButton!, targetWarning, switchWarning, status, input, hasStoredSecret, setBusy)); })
       .addButton((b) => {

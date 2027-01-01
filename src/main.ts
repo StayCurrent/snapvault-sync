@@ -5,35 +5,25 @@ import { ObsidianMobileVaultBackend } from "./platform/obsidian-mobile-backend";
 import { mountMobileSyncHome } from "./ui/mobile-sync-app";
 import { resolveSyncLanguage, setSyncLanguage } from "./i18n";
 
+type DesktopPluginModule = {
+  default: new (app: unknown, manifest: unknown) => Plugin;
+  desktopRuntimeVersion?: unknown;
+};
+
 /**
- * 通用入口只加载纯 Web 模块；桌面重型模块 desktop.js 仅在桌面运行时按需 require。
- * 移动端不会解析或执行 node:fs/node:path，避免 WebView 启动崩溃。
+ * 通用入口只加载纯 Web 模块；桌面实现虽然被打进同一个 main.js，
+ * 但只有桌面分支会初始化它。移动端不会执行 node:fs/node:path，避免 WebView 启动崩溃。
+ * 这样 Obsidian 社区插件更新只替换 main.js、manifest.json、styles.css 也能更新桌面界面。
  */
 export default class SnapVaultSyncBootstrap extends Plugin {
   private desktopImpl?: Plugin;
   async onload(): Promise<void> {
     if (Platform.isDesktopApp) {
       try {
-        // desktop.js 是外部运行时，确保 Node 模块不会被打包进移动入口。
-        const meta = this.manifest as unknown as { dir?: string; id: string };
-        const adapter = this.app.vault.adapter as unknown as { getBasePath?: () => string };
-        const base = adapter.getBasePath?.();
-        const candidates = [meta.dir, base ? `${base.replace(/[\\/]+$/, "")}/.obsidian/plugins/${meta.id}` : undefined].filter((value): value is string => typeof value === "string" && value.length > 0).map((value) => value.replace(/[\\/]+$/, "").replace(/\\/g, "/") + "/desktop.js");
-        if (!candidates.length) throw new Error("Cannot resolve plugin directory (manifest.dir / adapter.getBasePath missing)");
-        let loaded: { default: new (app: unknown, manifest: unknown) => Plugin } | undefined; let firstError: unknown;
-        // 普通 require 对同级插件通常可用；某些 Electron/Obsidian 版本会隔离虚拟 obsidian 模块，
-        // 此时临时把 Node Module._load 的 "obsidian" 解析转发给 Obsidian 提供的 require。
-        for (const candidate of candidates) {
-          try { loaded = require(candidate) as typeof loaded; if (loaded?.default) break; } catch (error) { firstError ??= error; }
-          try {
-            const moduleApi = require("node:module") as { _load: (request: string, parent: unknown, isMain: boolean) => unknown };
-            const original = moduleApi._load; const obsidianApi = require("obsidian");
-            moduleApi._load = function (this: unknown, request: string, parent: unknown, isMain: boolean): unknown { if (request === "obsidian") return obsidianApi; return original.call(this, request, parent, isMain); };
-            try { loaded = require(candidate) as typeof loaded; } finally { moduleApi._load = original; }
-            if (loaded?.default) break;
-          } catch (error) { firstError ??= error; }
-        }
-        if (!loaded?.default) throw firstError instanceof Error ? firstError : new Error(String(firstError ?? "desktop runtime unavailable"));
+        // 本地相对 require 会在构建时变成 main.js 内的惰性模块；不会读取插件目录中的额外文件。
+        const loaded = require("./desktop-main") as DesktopPluginModule;
+        if (!loaded?.default) throw new Error("desktop runtime unavailable");
+        if (loaded.desktopRuntimeVersion !== this.manifest.version) throw new Error(`SnapVault Sync desktop runtime ${String(loaded.desktopRuntimeVersion)} does not match plugin manifest ${this.manifest.version}. Reinstall the complete plugin package.`);
         const impl = new loaded.default(this.app, this.manifest);
         const forward = ["loadData", "saveData", "addSettingTab", "addRibbonIcon", "addCommand", "addStatusBarItem", "registerEvent", "registerInterval"] as const;
         for (const name of forward) (impl as unknown as Record<string, unknown>)[name] = (this[name] as (...args: unknown[]) => unknown).bind(this);

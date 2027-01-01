@@ -1,6 +1,6 @@
 {
   "name": "snapvault-sync",
-  "version": "1.0.31",
+  "version": "1.0.32",
   "private": true,
   "description": "SnapVault Sync 1.0 — end-to-end encrypted multi-device sync for Obsidian across local/NAS, S3-compatible storage and Alibaba Cloud OSS.",
   "license": "MIT",
@@ -8,9 +8,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build:desktop": "esbuild src/desktop-main.ts --bundle --external:obsidian --platform=node --format=cjs --target=es2022 --minify --outfile=desktop.js",
-    "build:main": "esbuild src/main.ts --bundle --external:obsidian --external:./desktop.js --platform=browser --format=cjs --target=es2022 --minify --outfile=main.js",
-    "build": "npm run typecheck && npm run build:desktop && npm run build:main",
+    "build:main": "node scripts/build-main.mjs",
+    "build": "npm run typecheck && npm run build:main",
     "test": "vitest run --root . tests --exclude 'release/**' --exclude 'node_modules/**' --reporter=dot",
     "verify": "npm run typecheck && npm test"
   },

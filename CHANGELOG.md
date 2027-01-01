@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.0.32 — 2027-01-01（已发布）
+
+1.0.32 fixes community-plugin updates leaving an old desktop UI, refines the desktop operation and connection-editing layouts, and completes desktop local/NAS parity for the 1.0.31 directory-enumeration work. Sync manifests, encryption, KDF, recovery formats, generation semantics and conflict semantics are unchanged; automatic sync is not included.
+
+### Self-contained desktop runtime
+
+- The desktop implementation is now bundled into `main.js` as an internal module and initialized only inside the desktop branch. Loading `main.js` for mobile does not request Node built-in modules. This remains compatible with Obsidian's community-plugin updater, which only installs `main.js`, `manifest.json` and `styles.css`.
+- A build-time desktop runtime version is checked against the plugin manifest at startup. A mismatch now stops with a clear reinstall message instead of silently running a stale desktop UI.
+- The runtime package contains exactly the three standard files; the old `desktop.js` is no longer read and can be deleted from existing installs. Sync protocols, data formats, credentials, recovery codes and baselines are unchanged.
+
+### Desktop UI
+
+- The operation panel now places immediate sync and background sync side by side as a paired action group with their own hints. Wide and narrow desktop windows use balanced layouts instead of a fixed narrow action column or centered stack with large empty side areas.
+- The Edit connection modal now has a wider desktop frame, a dedicated padded body and footer, readable description text, and responsive long-field layout. Validation, saving, credential retention and switching to a new library location are unchanged.
+
+### Desktop local/NAS parity
+
+- Desktop local/NAS directory enumeration now uses bounded batches of up to 8 concurrent folders, indexed-miss metadata checks up to 8 concurrently, small cache-miss file hashing up to 4 concurrently and sequential large-file hashing. Results remain in stable path order.
+- Desktop uploads still use the encrypted repository's single full-file digest and compare it with the scan hash; a file changed after scanning is rejected.
+
+### Validation
+
+- Typecheck, production build and all **56 test files / 276 tests** passed.
+- Added regressions for the self-contained runtime, mobile top-level loading without Node built-ins, desktop version mismatch refusal, paired operation buttons, responsive CSS, connection-edit modal padding and field layout, and bounded local folder enumeration.
+- Desktop wide/narrow style previews were checked with a headless browser. Final visual checks in a real Obsidian desktop window, the real community update flow, Android/iPad UI and real OSS/S3 latency or large-vault performance remain for user verification.
+
 ## 1.0.31 — 2027-01-01（已发布）
 
 1.0.31 was released on 2027-01-01; 1.0.30 was the previous public release. This version reduces checking time in vaults with many files; sync manifests, encryption, KDF, recovery formats, generation semantics and conflict semantics are unchanged.

@@ -25,9 +25,9 @@ jobs:
       - name: Build runtime archive
         run: |
           mkdir dist
-          cp main.js desktop.js manifest.json styles.css dist/
-          cd dist && zip -9 ../snapvault-sync-plugin.zip main.js desktop.js manifest.json styles.css && cd ..
-          sha256sum snapvault-sync-plugin.zip main.js desktop.js manifest.json styles.css > SHA256SUMS.txt
+          cp main.js manifest.json styles.css dist/
+          cd dist && zip -9 ../snapvault-sync-plugin.zip main.js manifest.json styles.css && cd ..
+          sha256sum snapvault-sync-plugin.zip main.js manifest.json styles.css > SHA256SUMS.txt
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,5 +41,5 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "SnapVault Sync $VERSION" --generate-notes
           fi
-          gh release upload "$GITHUB_REF_NAME" snapvault-sync-plugin.zip main.js desktop.js manifest.json styles.css SHA256SUMS.txt --clobber
+          gh release upload "$GITHUB_REF_NAME" snapvault-sync-plugin.zip main.js manifest.json styles.css SHA256SUMS.txt --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

@@ -8,8 +8,8 @@ const STRATEGIES = [
   { value: "remote-to-local", title: "strategy.remoteToLocal", description: "strategyGuide.remote.short" },
 ] as const;
 /**
- * 已确认的 v4 操作面板：同步策略选择与三行小字在左，立即同步在右。
- * 当前策略整行加粗标亮；切换后由调用方重新渲染，说明即时更新。
+ * 操作面板：同步策略在左，立即同步与后台同步组成右侧操作组。
+ * 两个同步入口各自带说明，桌面端并排展示，避免按钮挤在窄列里。
  */
 export function renderOperationPanel(parent: HTMLElement, options: { strategy: SyncStrategy; onStrategy: (strategy: SyncStrategy) => void; onSync: () => void; onBackgroundSync?: () => void; allowedStrategies?: readonly SyncStrategy[] }): void {
   const panel = parent.createDiv({ cls: "snapvault-sync-operation-panel" });
@@ -24,11 +24,14 @@ export function renderOperationPanel(parent: HTMLElement, options: { strategy: S
   // 只更新选中行和字段，不重建设置页，避免切换策略时 OSS 状态重新读取造成卡顿。
   select.onchange = () => { if (isSyncActivityActive()) { select.value = options.strategy; return; } const next = select.value as SyncStrategy; if (allowedSet && !allowedSet.has(next)) { select.value = options.strategy; return; } options.onStrategy(next); for (const item of rows) item.element.toggleClass("is-selected", item.value === next); };
   if (allowedSet && allowedSet.size < STRATEGIES.length) { const note = strategy.createDiv({ cls: "snapvault-sync-strategy-restriction", text: msg("strategyGuide.newDeviceRestricted") }); note.setAttribute("role", "note"); }
-  const action = panel.createDiv({ cls: "snapvault-sync-operation-action" }); const button = action.createEl("button", { cls: "mod-cta snapvault-sync-primary", text: primaryButtonLabel() }); button.addEventListener("click", options.onSync);
-  const hint = action.createDiv({ cls: "snapvault-sync-primary-hint" }); for (const part of msg("primary.hint").split("·").map((value) => value.trim()).filter(Boolean)) hint.createSpan({ text: part });
+  const action = panel.createDiv({ cls: "snapvault-sync-operation-action" });
+  const primaryGroup = action.createDiv({ cls: "snapvault-sync-operation-group snapvault-sync-operation-primary-group" });
+  const button = primaryGroup.createEl("button", { cls: "mod-cta snapvault-sync-primary", text: primaryButtonLabel() }); button.addEventListener("click", options.onSync);
+  const hint = primaryGroup.createDiv({ cls: "snapvault-sync-primary-hint" }); for (const part of msg("primary.hint").split("·").map((value) => value.trim()).filter(Boolean)) hint.createSpan({ text: part });
   if (options.onBackgroundSync) {
-    const background = action.createEl("button", { cls: "snapvault-sync-background", text: msg("action.backgroundSync"), attr: { title: msg("action.backgroundSyncHint") } });
+    const secondaryGroup = action.createDiv({ cls: "snapvault-sync-operation-group snapvault-sync-operation-secondary-group" });
+    const background = secondaryGroup.createEl("button", { cls: "snapvault-sync-background", text: msg("action.backgroundSync"), attr: { title: msg("action.backgroundSyncHint") } });
     background.addEventListener("click", options.onBackgroundSync);
-    action.createDiv({ cls: "snapvault-sync-background-hint", text: msg("action.backgroundSyncHint") });
+    secondaryGroup.createDiv({ cls: "snapvault-sync-background-hint", text: msg("action.backgroundSyncHint") });
   }
 }
