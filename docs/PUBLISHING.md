@@ -107,3 +107,9 @@
 - `npm test`：54 个测试文件、271 项测试通过。新增覆盖 Obsidian 索引只包含普通文件、扫描器只对索引缺失项调用 fileStat、桌面本地扫描使用索引并在缺失时回退。
 - 发布包与本地核验：`release/1.0.31/` 内的 plugin、original、github 三个 ZIP 与 SHA256SUMS；已生成并核验，公开包只包含发布所需文件。**1.0.31 已推送公开主分支、创建 `1.0.31` 标签，并由标签触发的 GitHub Actions 工作流创建正式 Release。** 1.0.30 的历史 Release 记录保持不变。
 - 真实 Obsidian／Android／iPad 的检查耗时、真实 OSS/S3 延迟、大 Vault 下 JavaScript 内存与 localStorage 占用仍待用户复验。
+
+### 1.0.31 公开发布记录（2027-01-01）
+
+- 公开 `main` 提交 `9bd7f86bb36a16d53cf894e3651b2e121e31901f`，annotated tag `1.0.31`（标签对象 `8a348c598118e370978662ea8e56784e3457561e`）。
+- [GitHub Release 1.0.31](https://github.com/StayCurrent/snapvault-sync/releases/tag/1.0.31) 已正式发布并标记为 latest，GitHub Actions 运行 `53089345400` 成功；6 个资产与 Release 自带 `SHA256SUMS.txt` 逐项核对通过，官方插件包 `snapvault-sync-plugin.zip` SHA-256 为 `a90896e5e1718fc9f2da98e33208a64704674777ae8fb0e1ae2a72f60e5d8b80`。
+- 只推送了 `1.0.31` 标签，没有推送 `v1.0.31`。1.0.30 及更早的公开 Release 记录保持不变。
